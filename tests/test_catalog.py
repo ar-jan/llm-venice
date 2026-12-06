@@ -169,7 +169,7 @@ def invoke(is_async, method, **kwargs):
     ],
 )
 def test_mappings_match_dated_fixture(path, schema_name):
-    fixture = json.loads((Path(__file__).parent / "fixtures/openapi-2026-11-22.json").read_text())
+    fixture = json.loads((Path(__file__).parent / "fixtures/openapi.json").read_text())
     resource = fixture["resources"][f"GET {path}"]
     (parameter,) = resource["parameters"]
     assert (parameter["name"], parameter["in"], parameter["schema"]["default"]) == (

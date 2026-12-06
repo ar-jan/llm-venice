@@ -38,7 +38,7 @@ from llm_venice.types import (
 )
 
 API = "https://api.venice.ai/api/v1/billing"
-FIXTURE = Path(__file__).parent / "fixtures/openapi-2026-11-22.json"
+FIXTURE = Path(__file__).parent / "fixtures/openapi.json"
 START = datetime(2026, 11, 1, 1, 30, tzinfo=timezone(timedelta(hours=2)))
 END = datetime(2026, 11, 2, tzinfo=timezone.utc)
 BALANCE = {
