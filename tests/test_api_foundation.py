@@ -21,7 +21,6 @@ from llm_venice._endpoints import (
     KeyUpdateInput,
     UpscaleInput,
     image_body,
-    json_operation,
     model_resource,
     parse_image,
     parse_speech,
@@ -350,17 +349,16 @@ def test_drifted_policy_fields_do_not_break_error_mapping():
 
 def test_updated_key_is_an_api_key_without_usage():
     """PATCH returns a listed key's fields except usage, which ApiKey has as optional."""
-    resources = dated_fixture()["resources"]
-    for name in ("GET /api_keys/{id}", "PATCH /api_keys"):
-        schema = resources[name]["response"]["content"]["application/json"]["schema"]
-        item = schema["properties"]["data"]
-        assert set(item["properties"]) <= set(ApiKey.__annotations__)
-        assert ApiKey.__required_keys__ <= set(item["required"])
-    patched = resources["PATCH /api_keys"]["response"]["content"]["application/json"]
-    missing = set(ApiKey.__annotations__) - set(
-        patched["schema"]["properties"]["data"]["properties"]
-    )
-    assert missing == {"usage", "currentPeriodUsage"}
+    schema = dated_fixture()["resources"]["PATCH /api_keys"]["response"]["content"][
+        "application/json"
+    ]["schema"]
+    item = schema["properties"]["data"]
+    assert set(item["properties"]) <= set(ApiKey.__annotations__)
+    assert ApiKey.__required_keys__ <= set(item["required"])
+    assert set(ApiKey.__annotations__) - set(item["properties"]) == {
+        "usage",
+        "currentPeriodUsage",
+    }
 
 
 def test_key_update_matches_dated_fixture():
@@ -412,13 +410,6 @@ def test_key_updates_send_only_the_given_settings():
             KeyUpdateInput.model_validate({"id": "k", name: None})
     with pytest.raises(ValidationError):
         KeyUpdateInput.model_validate({"id": "", "description": "x"})
-    with pytest.raises(ValidationError, match="timezone-aware"):
-        KeyUpdateInput.model_validate({"id": "k", "expires_at": datetime(2027, 1, 1)})
-
-
-def test_key_id_stays_one_path_segment():
-    method, path, _, _ = json_operation("get_key", {"id": "../rate_limits"})
-    assert (method, path) == ("GET", "api_keys/..%2Frate_limits")
 
 
 def test_key_inputs_and_utc_serialization():

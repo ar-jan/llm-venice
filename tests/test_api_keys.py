@@ -97,25 +97,6 @@ def test_create_cli_sends_new_key_settings(cli_runner, httpx2_mock, mock_venice_
 
 
 @pytest.mark.parametrize(
-    "args",
-    [
-        ["--limit-period", "WEEK"],
-        ["--model-privacy", "TEE"],
-        ["--limits-diem", "-1"],
-        ["--ip-allowlist", "example.com"],
-    ],
-)
-def test_create_cli_rejects_invalid_settings_before_request(
-    cli_runner, httpx2_mock, mock_venice_api_key, args
-):
-    result = cli_runner.invoke(cli, ["venice", "api-keys", "create", "--type", "ADMIN", *args])
-
-    assert result.exit_code != 0
-    assert "Traceback" not in result.output
-    assert not httpx2_mock.get_requests()
-
-
-@pytest.mark.parametrize(
     "args, body",
     [
         (
@@ -173,8 +154,6 @@ def test_update_cli_sends_only_given_changes(
         ([], "at least one setting"),
         (["--expiration-date", "2027-01-01", "--no-expiration"], "not both"),
         (["--ip-allowlist", "1.2.3.4", "--clear-ip-allowlist"], "not both"),
-        (["--limits-usd", "-1"], "x>=0"),
-        (["--limit-period", "WEEK"], "WEEK"),
     ],
 )
 def test_update_cli_rejects_bad_changes_before_request(

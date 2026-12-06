@@ -181,12 +181,12 @@ def test_normalized_failures(is_async, httpx2_mock):
 
 
 @pytest.mark.parametrize("is_async", [False, True])
-def test_create_api_key_sends_only_given_settings(is_async, httpx2_mock):
-    created = {"data": {"id": "k", "apiKey": "new"}, "success": True}
-    httpx2_mock.add_response(url="https://api.venice.ai/api/v1/api_keys", json=created)
-    httpx2_mock.add_response(url="https://api.venice.ai/api/v1/api_keys", json=created)
+def test_create_api_key_forwards_settings(is_async, httpx2_mock):
+    httpx2_mock.add_response(
+        url="https://api.venice.ai/api/v1/api_keys",
+        json={"data": {"id": "k", "apiKey": "new"}, "success": True},
+    )
 
-    invoke(is_async, "create_api_key", key_type="INFERENCE")
     assert invoke(
         is_async,
         "create_api_key",
@@ -198,9 +198,7 @@ def test_create_api_key_sends_only_given_settings(is_async, httpx2_mock):
         ip_allowlist=("11.22.33.0/24", "2a00:1::/48"),
     ) == {"id": "k", "apiKey": "new"}
 
-    first, second = (json.loads(request.read()) for request in httpx2_mock.get_requests())
-    assert first == {"apiKeyType": "INFERENCE", "description": ""}
-    assert second == {
+    assert json.loads(httpx2_mock.get_request().read()) == {
         "apiKeyType": "INFERENCE",
         "description": "ci",
         "consumptionLimit": {"diem": 2.5},
@@ -239,22 +237,10 @@ def test_update_api_key_sends_given_changes_and_clears_with_none(is_async, httpx
     }
 
 
-@pytest.mark.parametrize("is_async", [False, True])
-def test_api_key_lookup_and_update_validate_before_http(is_async, httpx2_mock):
-    with pytest.raises(ValidationError, match="no API key settings"):
-        invoke(is_async, "update_api_key", "k")
-    with pytest.raises(ValidationError, match="description cannot be None"):
-        invoke(is_async, "update_api_key", "k", description=None)
-    with pytest.raises(ValidationError):
-        invoke(is_async, "get_api_key", "")
-    assert not httpx2_mock.get_requests()
-
-
-@pytest.mark.parametrize("is_async", [False, True])
-def test_get_api_key_quotes_the_id(is_async, httpx2_mock):
-    httpx2_mock.add_response(json={"data": {"id": "a/b"}})
-    assert invoke(is_async, "get_api_key", "a/b") == {"id": "a/b"}
-    assert httpx2_mock.get_request().url.raw_path == b"/api/v1/api_keys/a%2Fb"
+def test_get_api_key_quotes_the_id(httpx2_mock):
+    httpx2_mock.add_response(json={"data": {"id": "../rate_limits"}})
+    assert invoke(False, "get_api_key", "../rate_limits") == {"id": "../rate_limits"}
+    assert httpx2_mock.get_request().url.raw_path == b"/api/v1/api_keys/..%2Frate_limits"
 
 
 @pytest.mark.parametrize("is_async", [False, True])

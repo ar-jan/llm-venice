@@ -231,8 +231,7 @@ class VeniceClient(_Configuration):
         None removes the expiry or a limit, and an empty ``ip_allowlist`` allows any
         IP address. Requires an ADMIN key.
         """
-        inputs: dict[str, Any] = {**changes, "id": key_id}
-        return cast(ApiKey, self._json_operation("update_key", **inputs)["data"])
+        return cast(ApiKey, self._json_operation("update_key", id=key_id, **changes)["data"])
 
     def delete_api_key(self, key_id: str) -> None:
         """Delete a key by its resource ID."""
@@ -482,8 +481,9 @@ class AsyncVeniceClient(_Configuration):
         None removes the expiry or a limit, and an empty ``ip_allowlist`` allows any
         IP address. Requires an ADMIN key.
         """
-        inputs: dict[str, Any] = {**changes, "id": key_id}
-        return cast(ApiKey, (await self._json_operation("update_key", **inputs))["data"])
+        return cast(
+            ApiKey, (await self._json_operation("update_key", id=key_id, **changes))["data"]
+        )
 
     async def delete_api_key(self, key_id: str) -> None:
         """Delete a key by its resource ID."""
