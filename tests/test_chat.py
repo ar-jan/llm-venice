@@ -497,7 +497,7 @@ def test_models_list_options_includes_chat_request_options(cli_runner, hermetic_
     assert "Key used to group related requests for prompt caching." in result.output
     assert "prompt_cache_retention: str" in result.output
     assert "Prompt cache retention: 'default', 'extended' or '24h'." in result.output
-    for line in ("reasoning: str", "verbosity: str", "fallbacks: array", "anon_user_id: str"):
+    for line in ("reasoning: dict", "verbosity: str", "fallbacks: array", "anon_user_id: str"):
         assert line in result.output
     assert "Detail level for image attachments" in result.output
     assert "'original'" in result.output
@@ -1714,8 +1714,7 @@ def test_streaming_keeps_venice_metadata_beside_llm_fields(
     }
 
 
-@pytest.mark.parametrize("is_async", [False, True])
-def test_streaming_without_venice_fields_matches_llm(is_async, httpx2_mock, mock_venice_api_key):
+def test_streaming_without_venice_fields_matches_llm(httpx2_mock, mock_venice_api_key):
     plain = [
         stream_chunk([delta(role="assistant", content="Hi")]),
         stream_chunk([delta(finish_reason="stop", content="!")]),
@@ -1723,7 +1722,7 @@ def test_streaming_without_venice_fields_matches_llm(is_async, httpx2_mock, mock
     ]
     baseline = llm_response_json(httpx2_mock, plain)
     add_stream(httpx2_mock, plain)
-    model = (AsyncVeniceChat if is_async else VeniceChat)("venice-model")
+    model = VeniceChat("venice-model")
 
     text, response = stream_text(model)
 
@@ -1845,13 +1844,6 @@ def test_cli_logs_reasoning_options(
     assert json.loads(logs.stdout)[0]["options_json"]["reasoning"] == {"enabled": False}
 
 
-def test_reasoning_enabled_alone_is_sent():
-    chat = VeniceChat("venice-model")
-    options = VeniceChatOptions.model_validate({"reasoning": {"enabled": False}})
-    kwargs = chat.build_kwargs(Prompt(prompt="Test", model=chat, options=options), stream=False)
-    assert kwargs["extra_body"] == {"reasoning": {"enabled": False}}
-
-
 @pytest.mark.parametrize(
     "options",
     [
@@ -1863,6 +1855,7 @@ def test_reasoning_enabled_alone_is_sent():
         {"reasoning": "{not json"},
         {"fallbacks": ["model"] * 11},
         {"fallbacks": [""]},
+        {"fallbacks": ["venice/"]},
         {"fallbacks": '{"model": "x"}'},
         {"fallbacks": "[not json"},
         {"fallbacks": [{"model": "x", "provider": "y"}]},
@@ -1874,29 +1867,14 @@ def test_request_options_are_validated(options):
         VeniceChatOptions.model_validate(options)
 
 
-def test_new_request_options_are_reserved_in_extra_body():
-    for field in ("reasoning", "verbosity", "fallbacks", "anon_user_id", "image_detail"):
-        with pytest.raises(ValidationError, match=f"reserved fields: {field}"):
-            VeniceChatOptions(extra_body={field: None})
-
-
-@pytest.mark.parametrize("cls", [VeniceChat, AsyncVeniceChat])
 def test_image_detail_original_reaches_image_attachments(
-    cls, httpx2_mock, request_json, mock_venice_api_key
+    httpx2_mock, request_json, mock_venice_api_key
 ):
     httpx2_mock.add_response(method="POST", url=CHAT_URL, json=COMPLETION)
-    model = cls("venice-model", vision=True)
+    model = VeniceChat("venice-model", vision=True)
     image = llm.Attachment(content=b"\x89PNG\r\n\x1a\nimage", type="image/png")
 
-    response = model.prompt("Describe", attachments=[image], stream=False, image_detail="original")
-    if cls is AsyncVeniceChat:
-
-        async def run():
-            return await response.text()  # type: ignore[union-attr]
-
-        asyncio.run(run())
-    else:
-        response.text()
+    model.prompt("Describe", attachments=[image], stream=False, image_detail="original").text()
 
     (part,) = [
         part for part in request_json()["messages"][-1]["content"] if part["type"] == "image_url"

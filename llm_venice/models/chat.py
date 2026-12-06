@@ -2,6 +2,7 @@
 
 from contextvars import ContextVar
 import copy
+import inspect
 from itertools import islice
 import json
 from typing import TYPE_CHECKING, Annotated, Any, Dict, List, Literal, Optional, Union
@@ -48,14 +49,6 @@ class _Reasoning(BaseModel):
 class _ChatOptions(Chat.Options):
     """Options for Venice chat models."""
 
-    def __iter__(self):
-        # llm persists dict(prompt.options). BaseModel's iterator leaves nested
-        # models intact, so convert reasoning to its JSON-compatible fields.
-        for name, value in super().__iter__():
-            if isinstance(value, _Reasoning):
-                value = value.model_dump(exclude_none=True)
-            yield name, value
-
     if TYPE_CHECKING:
         # llm assembles Chat.Options dynamically, so type checkers cannot see
         # the inherited parameters. Declare only the names here; the real
@@ -99,19 +92,28 @@ class _ChatOptions(Chat.Options):
         description=ANON_USER_ID_DESCRIPTION,
         default=None,
     )
+    reasoning: Optional[Dict[str, Any]] = Field(
+        description=(
+            "Reasoning settings as a JSON object: effort, summary ('auto', 'concise' "
+            "or 'detailed') and enabled. reasoning_effort takes precedence over effort."
+        ),
+        default=None,
+    )
+    fallbacks: Optional[List[Annotated[str, Field(min_length=1)]]] = Field(
+        description=(
+            "Up to 10 model IDs to try if an Anthropic model refuses the request; "
+            "forwarded on direct Anthropic routes only. On the CLI, pass a JSON "
+            """array: '["claude-opus-4-8"]'."""
+        ),
+        default=None,
+        max_length=10,
+    )
 
     # OpenAI-compatible parameters sent at the top level of the request body
     reasoning_effort: Optional[str] = Field(
         description=(
             "Reasoning effort for models that support it: one of 'none', 'minimal', "
             "'low', 'medium', 'high', 'xhigh' or 'max'."
-        ),
-        default=None,
-    )
-    reasoning: Optional[_Reasoning] = Field(
-        description=(
-            "Reasoning settings as a JSON object: effort, summary ('auto', 'concise' "
-            "or 'detailed') and enabled. reasoning_effort takes precedence over effort."
         ),
         default=None,
     )
@@ -126,15 +128,6 @@ class _ChatOptions(Chat.Options):
     prompt_cache_retention: Optional[Literal["default", "extended", "24h"]] = Field(
         description="Prompt cache retention: 'default', 'extended' or '24h'.",
         default=None,
-    )
-    fallbacks: Optional[List[Annotated[str, Field(min_length=1)]]] = Field(
-        description=(
-            "Up to 10 model IDs to try if an Anthropic model refuses the request; "
-            "forwarded on direct Anthropic routes only. On the CLI, pass a JSON "
-            """array: '["claude-opus-4-8"]'."""
-        ),
-        default=None,
-        max_length=10,
     )
     image_detail: Optional[ImageDetailWithOriginalEnum] = Field(
         description=(
@@ -207,34 +200,35 @@ class _ChatOptions(Chat.Options):
     @field_validator("reasoning", mode="before")
     @classmethod
     def _parse_reasoning(cls, value: Any) -> Any:
-        return parse_json_object(value, "reasoning")
+        if value is None:
+            return None
+        parsed = parse_json_object(value, "reasoning")
+        if not isinstance(parsed, dict):
+            raise ValueError("reasoning must be a JSON object")
+        return _Reasoning.model_validate(parsed).model_dump(exclude_none=True)
 
     @field_validator("fallbacks", mode="before")
     @classmethod
     def _parse_fallbacks(cls, value: Any) -> Any:
-        """Accept a JSON array, of model IDs or of the API's {"model": ID} objects."""
+        """Accept a JSON array of model IDs or {"model": ID} objects, stripping venice/."""
         if isinstance(value, str):
             try:
                 value = json.loads(value)
             except json.JSONDecodeError:
                 raise ValueError("fallbacks must be a JSON array of model IDs") from None
         if isinstance(value, list):
-            return [
+            items = [
                 item["model"] if isinstance(item, dict) and list(item) == ["model"] else item
                 for item in value
             ]
+            # llm names Venice models venice/<id>; the API takes the bare ID.
+            return [normalize_model_id(item) if isinstance(item, str) else item for item in items]
         return value
-
-    @field_validator("fallbacks")
-    @classmethod
-    def _bare_fallback_ids(cls, value: Optional[List[str]]) -> Optional[List[str]]:
-        # llm names Venice models venice/<id>; the API takes the bare ID.
-        return [normalize_model_id(model) for model in value] if value is not None else None
 
     @model_validator(mode="after")
     def _check_reasoning_effort(self) -> Self:
         """Apply the model's reasoning_effort choices to reasoning.effort too."""
-        effort = self.reasoning.effort if self.reasoning else None
+        effort = self.reasoning.get("effort") if self.reasoning else None
         if effort is not None:
             try:
                 type(self).model_validate({"reasoning_effort": effort})
@@ -464,8 +458,6 @@ def _wire_value(name: str, value: Any) -> Any:
     """The request-body form of an option value."""
     if name == "fallbacks":
         return [{"model": model} for model in value]
-    if isinstance(value, BaseModel):
-        return value.model_dump(exclude_none=True)
     return value
 
 
@@ -548,15 +540,27 @@ _DELTA_FIELDS = ("thought_signature", "extra_content", "cache_control")
 
 
 def _record(stream, chunks: List[Any]):
-    for chunk in stream:
-        chunks.append(chunk)
-        yield chunk
+    try:
+        for chunk in stream:
+            chunks.append(chunk)
+            yield chunk
+    finally:
+        close = getattr(stream, "close", None)
+        if callable(close):
+            close()
 
 
 async def _arecord(stream, chunks: List[Any]):
-    async for chunk in stream:
-        chunks.append(chunk)
-        yield chunk
+    try:
+        async for chunk in stream:
+            chunks.append(chunk)
+            yield chunk
+    finally:
+        close = getattr(stream, "close", None)
+        if callable(close):
+            result = close()
+            if inspect.isawaitable(result):
+                await result
 
 
 def _record_streams(client, *, async_: bool):
