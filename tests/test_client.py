@@ -91,6 +91,15 @@ def invoke(is_async, method, *args, key="test", **kwargs):
             {"id": "k", "apiKey": "new"},
         ),
         ("delete_api_key", ("k",), {}, "/api_keys?id=k", {"success": True}, None),
+        ("get_api_key", ("k",), {}, "/api_keys/k", {"data": {"id": "k"}}, {"id": "k"}),
+        (
+            "update_api_key",
+            ("k",),
+            {"description": "new"},
+            "/api_keys",
+            {"data": {"id": "k", "description": "new"}, "success": True},
+            {"id": "k", "description": "new"},
+        ),
     ],
 )
 def test_json_parity(is_async, method, args, kwargs, path, payload, expected, httpx2_mock):
@@ -169,6 +178,69 @@ def test_normalized_failures(is_async, httpx2_mock):
     httpx2_mock.add_response(content=b"invalid json")
     with pytest.raises(VeniceResponseError):
         invoke(is_async, "list_models")
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_create_api_key_forwards_settings(is_async, httpx2_mock):
+    httpx2_mock.add_response(
+        url="https://api.venice.ai/api/v1/api_keys",
+        json={"data": {"id": "k", "apiKey": "new"}, "success": True},
+    )
+
+    assert invoke(
+        is_async,
+        "create_api_key",
+        key_type="INFERENCE",
+        description="ci",
+        limit_diem=2.5,
+        limit_period="LIFETIME",
+        model_privacy="PRIVATE_TEXT",
+        ip_allowlist=("11.22.33.0/24", "2a00:1::/48"),
+    ) == {"id": "k", "apiKey": "new"}
+
+    assert json.loads(httpx2_mock.get_request().read()) == {
+        "apiKeyType": "INFERENCE",
+        "description": "ci",
+        "consumptionLimit": {"diem": 2.5},
+        "limitPeriod": "LIFETIME",
+        "modelPrivacy": "PRIVATE_TEXT",
+        "ipAllowlist": ["11.22.33.0/24", "2a00:1::/48"],
+    }
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_update_api_key_sends_given_changes_and_clears_with_none(is_async, httpx2_mock):
+    httpx2_mock.add_response(
+        method="PATCH",
+        url="https://api.venice.ai/api/v1/api_keys",
+        json={"data": {"id": "k", "limitPeriod": "MONTH"}, "success": True},
+    )
+
+    key = invoke(
+        is_async,
+        "update_api_key",
+        "k",
+        expires_at=None,
+        limit_usd=None,
+        limit_diem=3,
+        limit_period="MONTH",
+        ip_allowlist=[],
+    )
+
+    assert key == {"id": "k", "limitPeriod": "MONTH"}
+    assert json.loads(httpx2_mock.get_request().read()) == {
+        "id": "k",
+        "expiresAt": None,
+        "consumptionLimit": {"usd": None, "diem": 3},
+        "limitPeriod": "MONTH",
+        "ipAllowlist": [],
+    }
+
+
+def test_get_api_key_quotes_the_id(httpx2_mock):
+    httpx2_mock.add_response(json={"data": {"id": "../rate_limits"}})
+    assert invoke(False, "get_api_key", "../rate_limits") == {"id": "../rate_limits"}
+    assert httpx2_mock.get_request().url.raw_path == b"/api/v1/api_keys/..%2Frate_limits"
 
 
 @pytest.mark.parametrize("is_async", [False, True])
