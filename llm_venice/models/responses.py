@@ -113,7 +113,7 @@ def _venice_kwargs(
     """Add Venice's request fields and mode header to llm's Responses kwargs."""
     reasoning: Dict[str, Any] = dict(kwargs.pop("reasoning", None) or {})
     if options.reasoning is not None:
-        reasoning.update(options.reasoning.model_dump(exclude_none=True))
+        reasoning.update(options.reasoning)
     # As in Chat Completions, reasoning_effort takes precedence over reasoning.effort.
     if options.reasoning_effort is not None:
         reasoning["effort"] = options.reasoning_effort
