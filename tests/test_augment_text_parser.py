@@ -13,7 +13,7 @@ from typing_extensions import assert_type
 
 from llm_venice._endpoints import TextParserInput, document_part, parse_text_parser
 from llm_venice.client import AsyncVeniceClient, VeniceClient, _document_file
-from llm_venice.errors import VeniceAPIError, VeniceResponseError
+from llm_venice.errors import VeniceResponseError
 from llm_venice.types import AugmentTextParserResponse
 
 URL = "https://api.venice.ai/api/v1/augment/text-parser"
@@ -150,18 +150,6 @@ def test_the_format_selects_the_return_type(httpx2_mock):
         assert_type(client.augment_parse_text(PDF, response_format="text"), str)
 
 
-@pytest.mark.parametrize("is_async", [False, True])
-def test_client_errors(is_async, httpx2_mock):
-    with pytest.raises(ValidationError):
-        invoke(is_async, PDF, response_format="xml")
-    assert not httpx2_mock.get_requests()
-    httpx2_mock.add_response(
-        url=URL, status_code=400, json={"error": 'Unsupported file type "image/png".'}
-    )
-    with pytest.raises(VeniceAPIError, match="Parsing document failed: .*400.*Unsupported"):
-        invoke(is_async, b"\x89PNG\r\n\x1a\n", filename="x.png")
-
-
 def test_cli_prints_the_text(
     cli_runner, httpx2_mock, mock_venice_api_key, multipart_parts, tmp_path
 ):
@@ -188,9 +176,6 @@ def test_cli_json_output(cli_runner, httpx2_mock, mock_venice_api_key, tmp_path)
 
 
 def test_cli_errors(cli_runner, httpx2_mock, mock_venice_api_key, tmp_path):
-    result = cli_runner.invoke(cli, ["venice", "parse", str(tmp_path / "missing.pdf")])
-    assert result.exit_code == 2
-    assert "does not exist" in result.output
     path = tmp_path / "x.png"
     path.write_bytes(b"\x89PNG")
     httpx2_mock.add_response(

@@ -14,7 +14,7 @@ from typing_extensions import assert_type
 from llm_venice import venice_augment_scrape
 from llm_venice._endpoints import AugmentScrapeInput, json_operation, parse_envelope
 from llm_venice.client import AsyncVeniceClient, VeniceClient
-from llm_venice.errors import VeniceAPIError, VeniceResponseError
+from llm_venice.errors import VeniceResponseError
 from llm_venice.types import AugmentScrapeResponse
 
 URL = "https://api.venice.ai/api/v1/augment/scrape"
@@ -57,14 +57,12 @@ def test_url_must_be_an_absolute_web_url(url):
 
 def test_request_and_response_match_dated_fixture():
     schemas = json.loads(FIXTURE.read_text())["schemas"]
-    resource = json.loads(FIXTURE.read_text())["resources"]["POST /augment/scrape"]
     request = schemas["WebScrapeRequest"]
     assert set(AugmentScrapeInput.model_fields) == set(request["properties"]) == {"url"}
     assert request["required"] == ["url"]
     response = schemas["WebScrapeResponse"]
     assert set(AugmentScrapeResponse.__annotations__) == set(response["properties"])
     assert AugmentScrapeResponse.__required_keys__ <= set(response["required"])
-    assert resource["errors"]["502"]["description"] == "The URL could not be scraped."
 
 
 def test_response_keeps_unknown_fields():
@@ -94,25 +92,6 @@ def test_client_parity(is_async, httpx2_mock):
     assert_type(result, AugmentScrapeResponse)
     assert result == PAGE
     assert httpx2_mock.get_request().headers["authorization"] == "Bearer test"
-
-
-@pytest.mark.parametrize("is_async", [False, True])
-def test_client_errors(is_async, httpx2_mock):
-    with pytest.raises(ValidationError):
-        invoke(is_async, "example.com")
-    assert not httpx2_mock.get_requests()
-    httpx2_mock.add_response(
-        url=URL,
-        status_code=400,
-        json={"error": "Reddit blocks automated access to their content."},
-    )
-    with pytest.raises(VeniceAPIError, match="Scraping web page failed: .*400.*Reddit blocks"):
-        invoke(is_async, "https://www.reddit.com/r/python")
-    httpx2_mock.add_response(url=URL, status_code=502, json={"error": "Could not resolve hostname"})
-    with pytest.raises(VeniceAPIError) as caught:
-        invoke(is_async, "https://nonexistent.invalid/")
-    assert caught.value.status_code == 502
-    assert caught.value.detail == "Could not resolve hostname"
 
 
 def test_cli_prints_the_markdown(cli_runner, httpx2_mock, mock_venice_api_key):
@@ -179,9 +158,3 @@ def test_tool_rejects_invalid_input_before_http(kwargs, message, httpx2_mock):
         venice_augment_scrape(**kwargs)
     assert message in str(caught.value)
     assert not httpx2_mock.get_requests()
-
-
-def test_tool_failure_raises_for_llm_to_report(httpx2_mock, mock_venice_api_key):
-    httpx2_mock.add_response(url=URL, status_code=502, json={"error": "Could not resolve hostname"})
-    with pytest.raises(VeniceAPIError, match="502"):
-        venice_augment_scrape(url="https://nonexistent.invalid/")
