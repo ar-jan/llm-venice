@@ -12,7 +12,7 @@ from llm_venice.client import AsyncVeniceClient, VeniceClient
 from llm_venice.errors import VeniceAPIError, VeniceResponseError
 
 URL = "https://api.venice.ai/api/v1/image/styles"
-FIXTURE = Path(__file__).parent / "fixtures/openapi-2026-11-22.json"
+FIXTURE = Path(__file__).parent / "fixtures/openapi.json"
 STYLES = {"object": "list", "data": ["3D Model", "Analog Film", "Watercolor"]}
 
 
