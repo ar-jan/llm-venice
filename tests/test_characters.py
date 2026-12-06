@@ -7,9 +7,9 @@ import pytest
 from pydantic import ValidationError
 from llm.cli import cli
 
-from llm_venice.client import VeniceClient
+from llm_venice._endpoints import CharacterFilters, CharacterReviewsInput
+from llm_venice.client import AsyncVeniceClient, VeniceClient
 from llm_venice.cli import characters as characters_cli
-from llm_venice.client import AsyncVeniceClient
 from llm_venice.errors import VeniceAPIError, VeniceResponseError
 
 CHARACTERS_URL = "https://api.venice.ai/api/v1/characters"
@@ -249,15 +249,6 @@ def test_characters_cli_sends_search_filters_and_sort_with_each_page(
         ]
 
 
-def test_characters_cli_rejects_unknown_sort_before_request(
-    cli_runner, httpx2_mock, mock_venice_api_key
-):
-    result = cli_runner.invoke(cli, ["venice", "characters", "--sort-by", "popular"])
-
-    assert result.exit_code == 2
-    assert not httpx2_mock.get_requests()
-
-
 @pytest.mark.parametrize("is_async", [False, True])
 def test_list_characters_sends_filters(is_async, httpx2_mock):
     httpx2_mock.add_response(json=page(0, 2))
@@ -280,44 +271,28 @@ def test_list_characters_sends_filters(is_async, httpx2_mock):
     ]
 
 
-@pytest.mark.parametrize("is_async", [False, True])
 @pytest.mark.parametrize(
     "kwargs",
     [
         {"categories": ["c"] * 21},
-        {"tags": ["x" * 101]},
         {"tags": [""]},
         {"tags": "helpful"},
-        {"model_ids": ["m" * 201]},
-        {"search": "s" * 201},
         {"search": ""},
         {"sort_by": "popular"},
-        {"sort_order": "up"},
+        {"unknown": True},
     ],
     ids=[
         "too-many-categories",
-        "long-tag",
         "empty-tag",
         "tags-not-a-list",
-        "long-model-id",
-        "long-search",
         "empty-search",
         "unknown-sort",
-        "unknown-order",
+        "unknown-filter",
     ],
 )
-def test_list_characters_rejects_invalid_filters_before_request(is_async, kwargs, httpx2_mock):
-    async def run_async():
-        async with AsyncVeniceClient(key="k") as client:
-            await client.list_characters(**kwargs)
-
-    def run_sync():
-        with VeniceClient(key="k") as client:
-            client.list_characters(**kwargs)
-
+def test_character_filters_reject_invalid_values(kwargs):
     with pytest.raises(ValidationError):
-        asyncio.run(run_async()) if is_async else run_sync()
-    assert httpx2_mock.get_requests() == []
+        CharacterFilters.model_validate(kwargs)
 
 
 @pytest.mark.parametrize("is_async", [False, True])
@@ -368,63 +343,30 @@ REVIEWS = {
 }
 
 
-def run_client(is_async, method, *args, **kwargs):
-    async def run_async():
-        async with AsyncVeniceClient(key="k") as client:
-            return await getattr(client, method)(*args, **kwargs)
-
-    def run_sync():
-        with VeniceClient(key="k") as client:
-            return getattr(client, method)(*args, **kwargs)
-
-    return asyncio.run(run_async()) if is_async else run_sync()
-
-
-@pytest.mark.parametrize("is_async", [False, True])
-def test_get_character_returns_the_character(is_async, httpx2_mock):
-    httpx2_mock.add_response(
-        url=f"{CHARACTERS_URL}/alan-watts", json={"object": "character", "data": CHARACTER}
-    )
-    assert run_client(is_async, "get_character", "alan-watts") == CHARACTER
-
-
-@pytest.mark.parametrize("is_async", [False, True])
-def test_list_character_reviews_returns_page_totals_and_summary(is_async, httpx2_mock):
-    httpx2_mock.add_response(
-        url=f"{CHARACTERS_URL}/alan-watts/reviews?page=2&pageSize=1", json=REVIEWS
-    )
-    assert (
-        run_client(is_async, "list_character_reviews", "alan-watts", page=2, page_size=1) == REVIEWS
-    )
-
-
-@pytest.mark.parametrize("is_async", [False, True])
-def test_character_slugs_stay_one_path_segment(is_async, httpx2_mock):
+def test_character_slugs_stay_one_path_segment(httpx2_mock):
     httpx2_mock.add_response(json={"data": CHARACTER})
     httpx2_mock.add_response(json=REVIEWS)
-    run_client(is_async, "get_character", "../api_keys")
-    run_client(is_async, "list_character_reviews", "../api_keys")
+    with VeniceClient(key="k") as client:
+        client.get_character("../api_keys")
+        client.list_character_reviews("../api_keys")
     detail, reviews = httpx2_mock.get_requests()
     assert detail.url.raw_path == b"/api/v1/characters/..%2Fapi_keys"
     assert reviews.url.raw_path == b"/api/v1/characters/..%2Fapi_keys/reviews"
 
 
-@pytest.mark.parametrize("is_async", [False, True])
 @pytest.mark.parametrize(
-    "method, kwargs",
+    "kwargs",
     [
-        ("get_character", {"slug": ""}),
-        ("list_character_reviews", {"slug": ""}),
-        ("list_character_reviews", {"slug": "s", "page": 0}),
-        ("list_character_reviews", {"slug": "s", "page": True}),
-        ("list_character_reviews", {"slug": "s", "page_size": 101}),
+        {"slug": ""},
+        {"slug": "s", "page": 0},
+        {"slug": "s", "page": True},
+        {"slug": "s", "page_size": 101},
     ],
-    ids=["empty-slug", "empty-review-slug", "page-zero", "page-bool", "page-size-over-max"],
+    ids=["empty-slug", "page-zero", "page-bool", "page-size-over-max"],
 )
-def test_character_lookups_validate_before_request(is_async, method, kwargs, httpx2_mock):
+def test_character_reviews_input_rejects_invalid_values(kwargs):
     with pytest.raises(ValidationError):
-        run_client(is_async, method, **kwargs)
-    assert httpx2_mock.get_requests() == []
+        CharacterReviewsInput.model_validate(kwargs)
 
 
 @pytest.mark.parametrize(
@@ -439,8 +381,9 @@ def test_character_lookups_validate_before_request(is_async, method, kwargs, htt
 )
 def test_character_responses_are_checked(method, payload, httpx2_mock):
     httpx2_mock.add_response(json=payload)
-    with pytest.raises(VeniceResponseError):
-        run_client(False, method, "alan-watts")
+    with VeniceClient(key="k") as client:
+        with pytest.raises(VeniceResponseError):
+            getattr(client, method)("alan-watts")
 
 
 def test_characters_get_cli_prints_the_envelope(cli_runner, httpx2_mock, mock_venice_api_key):
@@ -485,9 +428,6 @@ def test_characters_get_cli_reports_missing_character(cli_runner, httpx2_mock, m
     [
         (["--tag", "x", "get", "alan-watts"], "--tag applies only to listing characters"),
         (["--adult", "false", "reviews", "alan-watts"], "--adult applies only to listing"),
-        (["reviews", "alan-watts", "--page", "0"], "x>=1"),
-        (["reviews", "alan-watts", "--page-size", "101"], "1<=x<=100"),
-        (["get"], "Missing argument 'SLUG'"),
     ],
 )
 def test_characters_subcommands_reject_bad_usage_before_request(

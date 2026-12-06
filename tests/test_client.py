@@ -103,8 +103,8 @@ def invoke(is_async, method, *args, key="test", **kwargs):
         (
             "list_character_reviews",
             ("s",),
-            {"page": 1},
-            "/characters/s/reviews?page=1",
+            {"page": 1, "page_size": 1},
+            "/characters/s/reviews?page=1&pageSize=1",
             {"data": [{"id": "r"}], "summary": {"totalReviews": 1}},
             {"data": [{"id": "r"}], "summary": {"totalReviews": 1}},
         ),
