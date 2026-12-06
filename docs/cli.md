@@ -165,7 +165,7 @@ The `-o stdout true` option on `llm -m venice/tts-...` was removed in 0.10:
 - `-o enhance_prompt true` has Venice rewrite the prompt with more visual detail before generating, at extra cost and up to about 30 seconds of delay. The rewritten prompt is saved as `enhanced_prompt` in the response JSON (see `llm logs --json`). `-o disable_prompt_optimization_thinking true` skips the prompt-optimization thinking step on models that have one.
 - `-o anon_user_id ID` identifies your end user to upstream providers, on image and chat models. It takes 1 to 128 printable ASCII characters, without `||`.
 - When Venice reports that an image model is deprecated or scheduled for deprecation, a warning is printed to stderr once per model, naming the replacement model when there is one.
-- When Venice refuses a prompt under a content policy, the error keeps its usual first line and exit code, followed by Venice's suggested prompt, its recommended model (as `venice/<id>`), and whether retrying may succeed, when Venice sends them. Other 422 errors, such as an oversized style reference image, are reported as before.
+- When Venice refuses a prompt under a content policy, the error keeps its usual first line and exit code, followed by Venice's suggested prompt, its recommended model (as `venice/<id>`), whether retrying may succeed, and whether credits were refunded, when Venice sends them. Other 422 errors, such as an oversized style reference image, are reported as before.
 
 ### Image upscaling (`llm venice upscale`)
 

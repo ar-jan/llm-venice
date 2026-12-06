@@ -69,8 +69,9 @@ class ContentViolationError(VeniceAPIError):
     carry policy fields. Other 422s, such as an oversized style reference image,
     remain plain VeniceAPIError. ``suggested_prompt`` and ``recommended_model`` are
     optional alternatives. ``retryable`` says whether the same request may succeed
-    on retry, and is None when Venice did not say. The message keeps VeniceAPIError's
-    first line and adds one line per hint.
+    on retry, and ``credits_refunded`` says whether the request ended without a
+    charge; both are None when Venice did not say. The message keeps
+    VeniceAPIError's first line and adds one line per hint.
     """
 
     def __init__(
@@ -85,10 +86,12 @@ class ContentViolationError(VeniceAPIError):
         suggested_prompt: str | None = None,
         recommended_model: str | None = None,
         retryable: bool | None = None,
+        credits_refunded: bool | None = None,
     ) -> None:
         self.suggested_prompt = suggested_prompt
         self.recommended_model = recommended_model
         self.retryable = retryable
+        self.credits_refunded = credits_refunded
         super().__init__(
             action,
             status_code,
@@ -109,12 +112,17 @@ class ContentViolationError(VeniceAPIError):
         if self.suggested_prompt:
             lines.append(f"Suggested prompt: {self.suggested_prompt}")
         if self.recommended_model:
-            lines.append(f"Recommended model: {model_prefix}{self.recommended_model}")
+            model = self.recommended_model.removeprefix(model_prefix)
+            lines.append(f"Recommended model: {model_prefix}{model}")
         if self.retryable is not None:
             lines.append(
                 "Retrying may succeed."
                 if self.retryable
                 else "Retrying the same request will not succeed."
+            )
+        if self.credits_refunded is not None:
+            lines.append(
+                "Credits were refunded." if self.credits_refunded else "Credits were not refunded."
             )
         return "\n".join(lines)
 

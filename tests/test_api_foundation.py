@@ -192,26 +192,14 @@ def test_upscale_moderation_refusals_match_dated_fixture():
         assert caught.value.detail == error
         expected = body.get("suggested_prompt") if isinstance(body, dict) else None
         assert caught.value.suggested_prompt == expected
-        assert caught.value.recommended_model is None and caught.value.retryable is None
+        assert (
+            caught.value.recommended_model is None
+            and caught.value.retryable is None
+            and caught.value.credits_refunded is None
+        )
 
 
-@pytest.mark.parametrize(
-    "body, expected",
-    [
-        (
-            {
-                "error": "Prompt rejected by the provider's content policy",
-                "suggested_prompt": "A watercolor painting of a lighthouse",
-                "recommended_model": "chroma",
-                "retryable": True,
-            },
-            ("A watercolor painting of a lighthouse", "chroma", True),
-        ),
-        ({"error": "Prompt rejected", "retryable": False}, (None, None, False)),
-        ({"error": "Prompt rejected", "recommended_model": "chroma"}, (None, "chroma", None)),
-    ],
-)
-def test_generation_policy_refusals_match_dated_fixture(body, expected):
+def test_generation_policy_refusals_match_dated_fixture():
     fixture = dated_fixture()
     refusal = fixture["resources"]["POST /image/generate"]["errors"]["422"]
     ref = refusal["content"]["application/json"]["schema"]["$ref"]
@@ -223,13 +211,37 @@ def test_generation_policy_refusals_match_dated_fixture(body, expected):
         "suggested_prompt",
         "recommended_model",
         "retryable",
+        "credits_refunded",
     }
     assert schema["properties"]["retryable"]["type"] == "boolean"
-    with pytest.raises(ContentViolationError) as caught:
-        check_status(error_response(422, body), "Generating image")
-    error = caught.value
-    assert (error.status_code, error.detail) == (422, body["error"])
-    assert (error.suggested_prompt, error.recommended_model, error.retryable) == expected
+    assert schema["properties"]["credits_refunded"]["type"] == "boolean"
+    for body, expected in (
+        (
+            {
+                "error": "Prompt rejected by the provider's content policy",
+                "suggested_prompt": "A watercolor painting of a lighthouse",
+                "recommended_model": "chroma",
+                "retryable": True,
+                "credits_refunded": True,
+            },
+            ("A watercolor painting of a lighthouse", "chroma", True, True),
+        ),
+        (
+            {"error": "Prompt rejected", "retryable": False, "credits_refunded": False},
+            (None, None, False, False),
+        ),
+        ({"error": "Prompt rejected", "credits_refunded": True}, (None, None, None, True)),
+    ):
+        with pytest.raises(ContentViolationError) as caught:
+            check_status(error_response(422, body), "Generating image")
+        error = caught.value
+        assert (error.status_code, error.detail) == (422, body["error"])
+        assert (
+            error.suggested_prompt,
+            error.recommended_model,
+            error.retryable,
+            error.credits_refunded,
+        ) == expected
 
 
 def test_content_violation_message_adds_hint_lines_after_the_api_error():
@@ -242,20 +254,39 @@ def test_content_violation_message_adds_hint_lines_after_the_api_error():
         suggested_prompt="A watercolor painting of a lighthouse",
         recommended_model="chroma",
         retryable=True,
+        credits_refunded=True,
     )
     assert str(error) == (
         f"{summary}\n"
         "Suggested prompt: A watercolor painting of a lighthouse\n"
         "Recommended model: chroma\n"
-        "Retrying may succeed."
+        "Retrying may succeed.\n"
+        "Credits were refunded."
     )
     assert error.describe(model_prefix="venice/").splitlines()[2] == (
         "Recommended model: venice/chroma"
     )
-    refused = ContentViolationError(
-        "Generating image", 422, "Unprocessable Content", detail="Refused", retryable=False
+    prefixed = ContentViolationError(
+        "Generating image",
+        422,
+        "Unprocessable Content",
+        detail="Refused",
+        recommended_model="venice/chroma",
     )
-    assert str(refused) == f"{summary}\nRetrying the same request will not succeed."
+    assert prefixed.describe(model_prefix="venice/").splitlines()[1] == (
+        "Recommended model: venice/chroma"
+    )
+    refused = ContentViolationError(
+        "Generating image",
+        422,
+        "Unprocessable Content",
+        detail="Refused",
+        retryable=False,
+        credits_refunded=False,
+    )
+    assert str(refused) == (
+        f"{summary}\nRetrying the same request will not succeed.\nCredits were not refunded."
+    )
     # Without hints the message is exactly VeniceAPIError's.
     bare = ContentViolationError("Generating image", 422, "Unprocessable Content", detail="Refused")
     assert str(bare) == bare.describe(model_prefix="venice/") == summary
@@ -278,12 +309,25 @@ def test_other_422s_and_statuses_remain_plain_api_errors():
 
 
 def test_drifted_policy_fields_do_not_break_error_mapping():
-    body = {"error": "Refused", "suggested_prompt": 3, "recommended_model": "", "retryable": "yes"}
+    body = {
+        "error": "Refused",
+        "suggested_prompt": "   ",
+        "recommended_model": "",
+        "retryable": "yes",
+        "credits_refunded": 1,
+    }
     with pytest.raises(ContentViolationError) as caught:
         check_status(error_response(422, body), "Generating image")
     error = caught.value
-    assert (error.suggested_prompt, error.recommended_model, error.retryable) == (None, None, None)
+    assert (
+        error.suggested_prompt,
+        error.recommended_model,
+        error.retryable,
+        error.credits_refunded,
+    ) == (None, None, None, None)
     assert error.detail == "Refused"
+
+
 def test_key_inputs_and_utc_serialization():
     with pytest.raises(ValidationError, match="timezone-aware"):
         KeyInput(key_type="ADMIN", expires_at=datetime(2026, 1, 1))

@@ -400,6 +400,11 @@
           "type": "boolean",
           "description": "Present on every content-policy rejection: whether retrying the same request may succeed. True when the selected model's provider moderation is nondeterministic; false when the same request would be rejected again. Absent on other 422 errors, such as an input image that exceeds the pixel limit.",
           "example": true
+        },
+        "credits_refunded": {
+          "type": "boolean",
+          "description": "Present on every content-policy rejection: whether the request ended without a charge. False when the image was generated and then rejected by moderation, which is charged. Absent on other 422 errors.",
+          "example": true
         }
       },
       "required": [
@@ -1468,14 +1473,14 @@
             }
           },
           "x-venice-model-deprecation-warning": {
-            "description": "A warning that the model is scheduled for deprecation",
+            "description": "A warning that the model is scheduled for deprecation, or that the requested model was retired and its replacement served the request",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           "x-venice-model-deprecation-date": {
-            "description": "The date the model is scheduled for deprecation",
+            "description": "The date the model is scheduled for deprecation, or the date the requested model was retired",
             "required": false,
             "schema": {
               "type": "string",
@@ -1483,7 +1488,7 @@
             }
           },
           "x-venice-deprecated": {
-            "description": "Present and set to \"true\" when the model is deprecated. Absent otherwise.",
+            "description": "Present and set to \"true\" when the model is deprecated, or when the requested model was retired and its replacement served the request. Absent otherwise.",
             "required": false,
             "schema": {
               "type": "string",
@@ -1493,7 +1498,7 @@
             }
           },
           "x-venice-deprecated-replacement": {
-            "description": "Public API model ID clients should migrate to. Only present when a replacement is published.",
+            "description": "Public API model ID clients should migrate to: the published replacement, or the model that served a request for a retired model. Absent when there is none.",
             "required": false,
             "schema": {
               "type": "string"

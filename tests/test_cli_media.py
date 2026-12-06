@@ -206,6 +206,7 @@ def test_cli_image_content_policy_refusal_names_alternatives(
             "suggested_prompt": "A watercolor painting of a lighthouse",
             "recommended_model": "chroma",
             "retryable": True,
+            "credits_refunded": True,
         },
     )
 
@@ -221,6 +222,7 @@ def test_cli_image_content_policy_refusal_names_alternatives(
         "Suggested prompt: A watercolor painting of a lighthouse",
         "Recommended model: venice/chroma",
         "Retrying may succeed.",
+        "Credits were refunded.",
     ]
     assert list(tmp_path.iterdir()) == []
 

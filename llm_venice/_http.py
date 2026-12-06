@@ -38,14 +38,14 @@ def request_headers(key: str) -> dict[str, str]:
     }
 
 
-# ImageContentViolationError's fields beside `error`. Venice sends retryable with
-# every content-policy rejection and with no other 422.
-_POLICY_FIELDS = ("suggested_prompt", "recommended_model", "retryable")
+# ImageContentViolationError's fields beside `error`. Venice sends retryable and
+# credits_refunded with every content-policy rejection and with no other 422.
+_POLICY_FIELDS = ("suggested_prompt", "recommended_model", "retryable", "credits_refunded")
 
 
 def _text(obj: dict[str, Any], key: str) -> str | None:
     value = obj.get(key)
-    return value if isinstance(value, str) and value else None
+    return value.strip() or None if isinstance(value, str) else None
 
 
 def raise_api_error(
@@ -71,6 +71,7 @@ def raise_api_error(
         policy_422 or any(obj.get(key) is not None for key in _POLICY_FIELDS)
     ):
         retryable = obj.get("retryable")
+        credits_refunded = obj.get("credits_refunded")
         raise ContentViolationError(
             action,
             response.status_code,
@@ -81,6 +82,7 @@ def raise_api_error(
             suggested_prompt=_text(obj, "suggested_prompt"),
             recommended_model=_text(obj, "recommended_model"),
             retryable=retryable if isinstance(retryable, bool) else None,
+            credits_refunded=credits_refunded if isinstance(credits_refunded, bool) else None,
         ) from error
     cls = (
         AuthenticationError
