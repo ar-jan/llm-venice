@@ -4,7 +4,14 @@ import llm
 
 from .client import VeniceClient, AsyncVeniceClient
 from .params import ImageParams, SpeechParams
-from .results import GeneratedImage, ImageResult, SpeechResult, SpeechStream, AsyncSpeechStream
+from .results import (
+    GeneratedImage,
+    ImageResult,
+    ModelDeprecation,
+    SpeechResult,
+    SpeechStream,
+    AsyncSpeechStream,
+)
 from .errors import (
     VeniceError,
     VeniceAPIError,
@@ -55,6 +62,7 @@ __all__ = [
     "SpeechParams",
     "GeneratedImage",
     "ImageResult",
+    "ModelDeprecation",
     "SpeechResult",
     "SpeechStream",
     "AsyncSpeechStream",

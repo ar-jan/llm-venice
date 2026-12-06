@@ -74,10 +74,14 @@ def warn_response_deprecation(model: Any, deprecation: ModelDeprecation | None) 
         return
     if deprecation.deprecated:
         message = f"{model.model_id} is deprecated"
-    else:
-        message = f"{model.model_id} is scheduled for deprecation"
         if deprecation.date:
-            message += f" on {deprecation.date}"
+            message += f" ({deprecation.date})"
+    elif deprecation.date:
+        message = f"{model.model_id} is scheduled for deprecation on {deprecation.date}"
+    elif deprecation.warning:
+        message = f"{model.model_id} is scheduled for deprecation"
+    else:
+        message = f"{model.model_id} is deprecated"
     if deprecation.warning:
         message += f": {deprecation.warning}"
     _warn_deprecation_once(model, message, deprecation.replacement)

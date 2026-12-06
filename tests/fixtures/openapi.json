@@ -1,7 +1,7 @@
 {
-  "retrieved": "2026-11-23",
+  "retrieved": "2026-12-06",
   "source": "https://api.venice.ai/api/v1/swagger.yaml",
-  "version": "20261122.230254",
+  "version": "20261205.134050",
   "schemas": {
     "GenerateImageRequest": {
       "type": "object",
@@ -361,23 +361,6 @@
         "image": "iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAIAAAB7GkOtAAAAIGNIUk0A...",
         "scale": 2
       }
-    },
-    "ContentViolationError": {
-      "type": "object",
-      "properties": {
-        "error": {
-          "type": "string",
-          "description": "A description of the error"
-        },
-        "suggested_prompt": {
-          "type": "string",
-          "description": "An optional provider-suggested replacement prompt that complies with content policy.",
-          "example": "A cinematic instrumental track inspired by stormy weather and dramatic tension."
-        }
-      },
-      "required": [
-        "error"
-      ]
     }
   },
   "resources": {
@@ -641,7 +624,7 @@
                     "ADMIN"
                   ],
                   "description": "The API Key type. Admin keys have full access to the API while inference keys are only able to call inference endpoints.",
-                  "example": "ADMIN"
+                  "example": "INFERENCE"
                 },
                 "consumptionLimit": {
                   "type": "object",
@@ -755,8 +738,8 @@
                       "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{3})?Z$"
                     }
                   ],
-                  "description": "The API Key expiration date. If not provided, the key will not expire.",
-                  "example": "2023-10-01 12:00:00+00:00"
+                  "description": "The API Key expiration date, which must be in the future. If not provided, the key will not expire.",
+                  "example": "2030-01-01 00:00:00+00:00"
                 },
                 "ipAllowlist": {
                   "type": "array",
@@ -778,7 +761,15 @@
                 "description"
               ],
               "additionalProperties": false,
-              "description": "The request body for creating a new API key. API key creation is rate limited to 20 requests per minute and a maximum of 500 active API keys per user. VCU (Legacy Diem) is being deprecated in favor of tokenized Diem. Please update your API calls to use Diem instead."
+              "description": "The request body for creating a new API key. API key creation is rate limited to 20 requests per minute and a maximum of 500 active API keys per user. VCU (Legacy Diem) is being deprecated in favor of tokenized Diem. Please update your API calls to use Diem instead.",
+              "example": {
+                "apiKeyType": "INFERENCE",
+                "consumptionLimit": {
+                  "usd": 50
+                },
+                "description": "My app",
+                "limitPeriod": "MONTH"
+              }
             }
           }
         }
@@ -1374,55 +1365,6 @@
                 "object",
                 "type"
               ]
-            }
-          }
-        }
-      }
-    },
-    "POST /image/upscale": {
-      "requestBody": {
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/UpscaleImageRequest"
-            }
-          },
-          "multipart/form-data": {
-            "schema": {
-              "$ref": "#/components/schemas/UpscaleImageRequest"
-            }
-          }
-        }
-      },
-      "response": {
-        "description": "OK",
-        "headers": {
-          "X-Balance-Remaining": {
-            "description": "Remaining x402 credit balance in USD after this request (only present for x402 auth).",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "example": "4.230000"
-            }
-          }
-        },
-        "content": {
-          "image/png": {
-            "schema": {
-              "format": "binary",
-              "type": "string"
-            }
-          }
-        }
-      },
-      "errors": {
-        "422": {
-          "description": "The image was refused by content moderation.",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ContentViolationError"
-              }
             }
           }
         }

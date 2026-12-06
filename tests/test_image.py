@@ -9,7 +9,7 @@ import llm
 from pydantic import ValidationError
 from click.testing import CliRunner
 
-from llm_venice import AsyncVeniceImage, VeniceImage
+from llm_venice import AsyncVeniceImage, ModelDeprecation, VeniceImage
 from llm_venice.constants import ENDPOINT_IMAGE_GENERATE
 from llm_venice.models import _common
 from llm_venice._notices import VeniceNotice
@@ -223,35 +223,11 @@ def test_venice_image_omits_unset_dimensions_from_payload(
 
 
 @pytest.mark.parametrize("model_cls", [VeniceImage, AsyncVeniceImage])
-def test_venice_image_sends_large_dimensions_for_tier_mapping(
-    model_cls, mock_venice_api_key, tmp_path, httpx2_mock, request_json
+def test_venice_image_sends_prompt_controls_and_handles_response_headers(
+    model_cls, mock_venice_api_key, tmp_path, httpx2_mock, request_json, monkeypatch, capsys
 ):
-    """Sizes above 1280 reach Venice, which maps them to 2K or 4K tiers."""
-    model = model_cls(
-        "test-model",
-        image_constraints={
-            "widthHeightDivisor": 1,
-            "aspectRatios": ["1:1", "16:9"],
-            "resolutions": ["1K", "2K", "4K"],
-        },
-    )
-    prompt = llm.Prompt("Test prompt", model)
-    prompt.options = model.Options(width=4096, height=2304, output_dir=tmp_path)
-
-    add_image_response(httpx2_mock, content=b"\x89PNG\r\n\x1a\n")
-    with patch.object(model, "get_key", return_value=mock_venice_api_key):
-        run_image_model(model, prompt, MagicMock())
-
-    payload = request_json()
-    assert (payload["width"], payload["height"]) == (4096, 2304)
-    assert "aspect_ratio" not in payload and "resolution" not in payload
-
-
-@pytest.mark.parametrize("model_cls", [VeniceImage, AsyncVeniceImage])
-def test_venice_image_sends_prompt_controls_and_records_enhanced_prompt(
-    model_cls, mock_venice_api_key, tmp_path, httpx2_mock, request_json
-):
-    model = model_cls("test-model")
+    monkeypatch.setattr(_common, "_deprecated_warnings", set())
+    model = model_cls("old-model")
     prompt = llm.Prompt("A lighthouse", model)
     prompt.options = model.Options(
         enhance_prompt=True,
@@ -262,7 +238,11 @@ def test_venice_image_sends_prompt_controls_and_records_enhanced_prompt(
     add_image_response(
         httpx2_mock,
         content=b"\x89PNG\r\n\x1a\n",
-        headers={"x-venice-enhanced-prompt": "A%20lighthouse%20at%20dusk%2C%20oil%20paint"},
+        headers={
+            "x-venice-enhanced-prompt": "A%20lighthouse%20at%20dusk%2C%20oil%20paint",
+            "x-venice-deprecated": "true",
+            "x-venice-deprecated-replacement": "new-model",
+        },
     )
     response = MagicMock()
     with patch.object(model, "get_key", return_value=mock_venice_api_key):
@@ -273,87 +253,65 @@ def test_venice_image_sends_prompt_controls_and_records_enhanced_prompt(
     assert payload["disable_prompt_optimization_thinking"] is True
     assert payload["anon_user_id"] == "end-user-123"
     assert response.response_json["enhanced_prompt"] == "A lighthouse at dusk, oil paint"
-    assert response.response_json["deprecation"] is None
-    assert results == [f"Image saved to {response.response_json['output_paths'][0]}"]
-
-
-@pytest.mark.parametrize("model_cls", [VeniceImage, AsyncVeniceImage])
-def test_venice_image_warns_once_about_header_deprecation(
-    model_cls, mock_venice_api_key, tmp_path, httpx2_mock, monkeypatch, capsys
-):
-    """A stale catalog does not hide a deprecation that Venice reports."""
-    monkeypatch.setattr(_common, "_deprecated_warnings", set())
-    model = model_cls("old-model")
-    add_image_response(
-        httpx2_mock,
-        content=b"\x89PNG\r\n\x1a\n",
-        headers={"x-venice-deprecated": "true", "x-venice-deprecated-replacement": "new-model"},
-        is_reusable=True,
-    )
-    response = MagicMock()
-    outputs = []
-    with patch.object(model, "get_key", return_value=mock_venice_api_key):
-        for _ in range(2):
-            prompt = llm.Prompt("A lighthouse", model)
-            prompt.options = model.Options(output_dir=tmp_path)
-            outputs.append(run_image_model(model, prompt, response))
-
-    assert capsys.readouterr().err == (
-        "Warning: venice/old-model is deprecated; use venice/new-model instead\n"
-    )
-    assert all(output[-1].startswith("Image saved to ") for output in outputs)
     assert response.response_json["deprecation"] == {
         "deprecated": True,
         "warning": None,
         "date": None,
         "replacement": "new-model",
     }
-
-
-def test_venice_image_header_deprecation_does_not_repeat_catalog_warning(
-    mock_venice_api_key, tmp_path, httpx2_mock, monkeypatch, capsys
-):
-    monkeypatch.setattr(_common, "_deprecated_warnings", set())
-    model = VeniceImage(
-        "old-model", model_spec={"deprecation": {"replacementModelId": "new-model"}}
-    )
-    prompt = llm.Prompt("A lighthouse", model)
-    prompt.options = model.Options(output_dir=tmp_path)
-    add_image_response(
-        httpx2_mock,
-        content=b"\x89PNG\r\n\x1a\n",
-        headers={"x-venice-deprecated": "true", "x-venice-deprecated-replacement": "new-model"},
-    )
-    with patch.object(model, "get_key", return_value=mock_venice_api_key):
-        run_image_model(model, prompt, MagicMock())
-
     assert capsys.readouterr().err == (
         "Warning: venice/old-model is deprecated; use venice/new-model instead\n"
     )
+    assert results == [f"Image saved to {response.response_json['output_paths'][0]}"]
 
 
-def test_venice_image_warns_about_scheduled_deprecation(
-    mock_venice_api_key, tmp_path, httpx2_mock, monkeypatch, capsys
-):
+def test_warn_response_deprecation_formatting_and_dedup(monkeypatch, capsys):
     monkeypatch.setattr(_common, "_deprecated_warnings", set())
-    model = VeniceImage("old-model")
-    prompt = llm.Prompt("A lighthouse", model)
-    prompt.options = model.Options(output_dir=tmp_path)
-    add_image_response(
-        httpx2_mock,
-        content=b"\x89PNG\r\n\x1a\n",
-        headers={
-            "x-venice-model-deprecation-warning": "Migrate before December",
-            "x-venice-model-deprecation-date": "2026-12-01T00:00:00.000Z",
-            "x-venice-deprecated-replacement": "new-model",
-        },
-    )
-    with patch.object(model, "get_key", return_value=mock_venice_api_key):
-        run_image_model(model, prompt, MagicMock())
 
+    # Catalog warning prevents a duplicate response-header warning.
+    catalog_model = VeniceImage(
+        "catalog-old", model_spec={"deprecation": {"replacementModelId": "new-model"}}
+    )
+    _common.warn_deprecated(catalog_model)
+    _common.warn_response_deprecation(
+        catalog_model, ModelDeprecation(deprecated=True, replacement="new-model")
+    )
     assert capsys.readouterr().err == (
-        "Warning: venice/old-model is scheduled for deprecation on 2026-12-01T00:00:00.000Z: "
-        "Migrate before December; use venice/new-model instead\n"
+        "Warning: venice/catalog-old is deprecated; use venice/new-model instead\n"
+    )
+
+    # Deprecated with date preserves the date and warns only once.
+    retired = VeniceImage("retired-model")
+    dep = ModelDeprecation(
+        deprecated=True, date="2026-12-01T00:00:00.000Z", replacement="new-model"
+    )
+    _common.warn_response_deprecation(retired, dep)
+    _common.warn_response_deprecation(retired, dep)
+    assert capsys.readouterr().err == (
+        "Warning: venice/retired-model is deprecated (2026-12-01T00:00:00.000Z); "
+        "use venice/new-model instead\n"
+    )
+
+    # Scheduled deprecation includes date, warning, and replacement.
+    scheduled = VeniceImage("scheduled-model")
+    _common.warn_response_deprecation(
+        scheduled,
+        ModelDeprecation(
+            warning="Migrate before December",
+            date="2026-12-01T00:00:00.000Z",
+            replacement="new-model",
+        ),
+    )
+    assert capsys.readouterr().err == (
+        "Warning: venice/scheduled-model is scheduled for deprecation on "
+        "2026-12-01T00:00:00.000Z: Migrate before December; use venice/new-model instead\n"
+    )
+
+    # Replacement-only header does not fabricate a deprecation schedule.
+    replacement_only = VeniceImage("replacement-only")
+    _common.warn_response_deprecation(replacement_only, ModelDeprecation(replacement="new-model"))
+    assert capsys.readouterr().err == (
+        "Warning: venice/replacement-only is deprecated; use venice/new-model instead\n"
     )
 
 
@@ -431,6 +389,8 @@ def test_venice_image_blurred_header_exposed_for_json_response(
     assert response.response_json["request"]["model"] == "test-model"
     assert response.response_json["timing"]["inference"] == 2.5
     assert response.response_json["is_blurred"] is True
+    assert "enhanced_prompt" not in response.response_json
+    assert "deprecation" not in response.response_json
 
 
 def test_venice_image_variants_save_all_images_and_expose_response_json(

@@ -258,13 +258,13 @@ def _header_text(response: httpx2.Response, name: str) -> str | None:
 
 
 def _deprecation(response: httpx2.Response) -> ModelDeprecation | None:
-    deprecation = ModelDeprecation(
-        (_header_text(response, "x-venice-deprecated") or "").lower() == "true",
-        _header_text(response, "x-venice-model-deprecation-warning"),
-        _header_text(response, "x-venice-model-deprecation-date"),
-        _header_text(response, "x-venice-deprecated-replacement"),
-    )
-    return None if deprecation == ModelDeprecation() else deprecation
+    deprecated = (_header_text(response, "x-venice-deprecated") or "").lower() == "true"
+    warning = _header_text(response, "x-venice-model-deprecation-warning")
+    date = _header_text(response, "x-venice-model-deprecation-date")
+    replacement = _header_text(response, "x-venice-deprecated-replacement")
+    if not (deprecated or warning or date or replacement):
+        return None
+    return ModelDeprecation(deprecated, warning, date, replacement)
 
 
 def parse_image(response: httpx2.Response, model: str, requested: str | None) -> ImageResult:
@@ -311,6 +311,7 @@ def parse_image(response: httpx2.Response, model: str, requested: str | None) ->
         raise VeniceResponseError(action, "timing must be an object")
     # Venice URL-encodes the rewritten prompt to fit it in a header.
     enhanced = _header_text(response, "x-venice-enhanced-prompt")
+    enhanced_prompt = unquote(enhanced).strip() or None if enhanced else None
     return ImageResult(
         model,
         tuple(images),
@@ -319,7 +320,7 @@ def parse_image(response: httpx2.Response, model: str, requested: str | None) ->
         blurred,
         cast(dict[str, Any] | None, timing),
         {key: value for key, value in obj.items() if key != "images"},
-        enhanced_prompt=unquote(enhanced) if enhanced else None,
+        enhanced_prompt=enhanced_prompt,
         deprecation=_deprecation(response),
     )
 

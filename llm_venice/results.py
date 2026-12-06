@@ -33,11 +33,11 @@ class ModelDeprecation:
     """Deprecation facts from Venice's response headers, passed on as sent."""
 
     deprecated: bool = False
-    """``x-venice-deprecated``: the model is deprecated now."""
+    """``x-venice-deprecated``: the model is deprecated or retired."""
     warning: str | None = None
-    """``x-venice-model-deprecation-warning``: the model is scheduled for deprecation."""
+    """``x-venice-model-deprecation-warning``: deprecation schedule or retirement notice."""
     date: str | None = None
-    """``x-venice-model-deprecation-date``: the scheduled date-time."""
+    """``x-venice-model-deprecation-date``: scheduled deprecation or retirement date-time."""
     replacement: str | None = None
     """``x-venice-deprecated-replacement``: the model ID to migrate to."""
 

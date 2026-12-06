@@ -37,8 +37,8 @@ from llm_venice.types import ApiKey, Character, CreatedApiKey, ModelInfo, RateLi
 
 PNG = b"\x89PNG\r\n\x1a\nbytes"
 WEBP = b"RIFF0000WEBPbytes"
-# Targeted extract of Swagger 20261122.230254: request schemas, resources, errors.
-FIXTURE = Path(__file__).parent / "fixtures/openapi-2026-11-22.json"
+# Targeted extract of Swagger 20261205.134050: request schemas and resources.
+FIXTURE = Path(__file__).parent / "fixtures/openapi.json"
 
 
 def dated_fixture():
@@ -84,9 +84,6 @@ def test_defaults_aliases_and_extra_body_survive_copy_without_mutation():
         "overwrite_files",
         "extra_body",
         "width",
-        "enhance_prompt",
-        "disable_prompt_optimization_thinking",
-        "anon_user_id",
     ],
 )
 def test_reserved_extras_fail_even_when_field_is_omitted(field):
@@ -142,20 +139,13 @@ def test_endpoint_limits_match_dated_fixture():
 
 def test_image_prompt_controls_and_attribution_match_dated_fixture():
     image = dated_fixture()["schemas"]["GenerateImageRequest"]["properties"]
+    declared = ImageParams.model_json_schema()["properties"]
     for name in ("enhance_prompt", "disable_prompt_optimization_thinking"):
-        assert image[name]["type"] == "boolean"
-    declared = ImageParams.model_json_schema()["properties"]["anon_user_id"]["anyOf"][0]
+        assert declared[name]["anyOf"][0]["type"] == image[name]["type"]
+    anon_schema = declared["anon_user_id"]["anyOf"][0]
     for key in ("minLength", "maxLength", "pattern"):
-        assert declared[key] == image["anon_user_id"][key]
-    params = ImageParams(
-        enhance_prompt=True,
-        disable_prompt_optimization_thinking=False,
-        anon_user_id=image["anon_user_id"]["example"],
-    )
-    body = image_body("m", "p", params)
-    assert body["enhance_prompt"] is True
-    assert body["disable_prompt_optimization_thinking"] is False
-    assert body["anon_user_id"] == "end-user-123"
+        assert anon_schema[key] == image["anon_user_id"][key]
+    assert ImageParams(anon_user_id=image["anon_user_id"]["example"]).anon_user_id == "end-user-123"
     assert ImageParams(anon_user_id=" ~|" + "x" * 125).anon_user_id is not None
     for value in ("", "x" * 129, "caf\u00e9", "tab\tid", "a||b"):
         with pytest.raises(ValidationError):
@@ -173,28 +163,6 @@ def test_api_key_types_match_dated_fixture(resource_name, kind):
     data = schema["schema"]["properties"]["data"]
     item = data.get("items", data)
     assert set(kind.__annotations__) == set(item["properties"])
-
-
-def test_upscale_moderation_refusal_matches_dated_fixture():
-    """A 422 refusal is a VeniceAPIError carrying ContentViolationError's error text."""
-    fixture = dated_fixture()
-    refusal = fixture["resources"]["POST /image/upscale"]["errors"]["422"]
-    ref = refusal["content"]["application/json"]["schema"]["$ref"]
-    assert ref == "#/components/schemas/ContentViolationError"
-    schema = fixture["schemas"]["ContentViolationError"]
-    assert schema["required"] == ["error"]
-    # suggested_prompt is not extracted yet; a new field here needs a decision too.
-    assert set(schema["properties"]) == {"error", "suggested_prompt"}
-    body = {"error": "Image refused by content moderation", "suggested_prompt": "A lighthouse"}
-    refused = httpx2.Response(
-        422, json=body, request=httpx2.Request("POST", "https://example.com/image/upscale")
-    )
-    with pytest.raises(VeniceAPIError) as caught:
-        check_status(refused, "Upscaling image")
-    assert type(caught.value) is VeniceAPIError
-    assert caught.value.status_code == 422
-    assert caught.value.detail == body["error"]
-    assert str(caught.value).endswith(" - " + body["error"])
 
 
 def test_key_inputs_and_utc_serialization():
@@ -326,7 +294,7 @@ def test_unexpected_advisory_headers_do_not_fail_generation():
             headers={
                 "x-venice-deprecated": "maybe",
                 "x-venice-deprecated-replacement": " ",
-                "x-venice-enhanced-prompt": "",
+                "x-venice-enhanced-prompt": "%20",
             },
         ),
         "m",

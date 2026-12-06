@@ -74,6 +74,10 @@ class _ChatOptions(Chat.Options):
         ),
         default=None,
     )
+    anon_user_id: Optional[AnonUserId] = Field(
+        description=ANON_USER_ID_DESCRIPTION,
+        default=None,
+    )
 
     # OpenAI-compatible parameters sent at the top level of the request body
     reasoning_effort: Optional[str] = Field(
@@ -89,10 +93,6 @@ class _ChatOptions(Chat.Options):
     )
     prompt_cache_retention: Optional[str] = Field(
         description="Prompt cache retention: 'default', 'extended' or '24h'.",
-        default=None,
-    )
-    anon_user_id: Optional[AnonUserId] = Field(
-        description=ANON_USER_ID_DESCRIPTION,
         default=None,
     )
 

@@ -135,15 +135,18 @@ async def _save_adapter_images_async(model, opts, result):
 
 
 def _image_response(response, result: ImageResult, paths):
-    response.response_json = {
+    data = {
         **result.raw,
         "is_blurred": result.blurred,
         "content_violation": result.content_violation,
         "content_policy_violation_count": result.content_policy_violation_count,
-        "enhanced_prompt": result.enhanced_prompt,
-        "deprecation": dataclasses.asdict(result.deprecation) if result.deprecation else None,
         "output_paths": [str(path) for path in paths],
     }
+    if result.enhanced_prompt is not None:
+        data["enhanced_prompt"] = result.enhanced_prompt
+    if result.deprecation is not None:
+        data["deprecation"] = dataclasses.asdict(result.deprecation)
+    response.response_json = data
 
 
 def _image_notices(result):
