@@ -54,6 +54,19 @@ def test_image_constraints_in_schema_and_validation(cls):
     assert cls.Options(steps=2).steps == 2
 
 
+@pytest.mark.parametrize(
+    "divisor, valid, invalid",
+    [(4096, 4096, 2048), (4097, 3001, None)],
+)
+def test_dimension_divisor_applies_up_to_the_largest_side(divisor, valid, invalid):
+    """A divisor above 4096 would reject every size, so it is ignored."""
+    opts = VeniceImage("m", image_constraints={"widthHeightDivisor": divisor}).Options
+    assert opts(width=valid).width == valid
+    if invalid is not None:
+        with pytest.raises(ValidationError):
+            opts(width=invalid)
+
+
 @pytest.mark.parametrize("cls", [VeniceImage, AsyncVeniceImage])
 def test_constrained_boolean_option_still_coerces_cli_strings(cls):
     """Restricting a bool option to False must not break string coercion."""

@@ -15,6 +15,7 @@ from llm_venice.constants import (
     VENICE_API_BASE,
     VENICE_PARAMETERS,
 )
+from llm_venice.params import ANON_USER_ID_DESCRIPTION, AnonUserId
 from pydantic import Field, field_validator, model_validator
 from typing_extensions import Self
 
@@ -71,6 +72,10 @@ class _ChatOptions(Chat.Options):
             "Array of token IDs where the API will stop generating further tokens. "
             "When provided via CLI, pass as JSON array string: '[151643, 151645]'"
         ),
+        default=None,
+    )
+    anon_user_id: Optional[AnonUserId] = Field(
+        description=ANON_USER_ID_DESCRIPTION,
         default=None,
     )
 

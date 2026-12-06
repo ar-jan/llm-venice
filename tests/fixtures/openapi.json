@@ -1,6 +1,7 @@
 {
-  "retrieved": "2026-10-26",
+  "retrieved": "2026-12-06",
   "source": "https://api.venice.ai/api/v1/swagger.yaml",
+  "version": "20261205.134050",
   "schemas": {
     "GenerateImageRequest": {
       "type": "object",
@@ -42,9 +43,9 @@
           "type": "integer",
           "minimum": 0,
           "exclusiveMinimum": true,
-          "maximum": 1280,
+          "maximum": 4096,
           "default": 1024,
-          "description": "Height of the generated image.",
+          "description": "Height of the generated image, in pixels (max 4096). For models that list aspect ratios, width and height select the nearest aspect_ratio and a resolution tier (long edge above 1536 \u2192 2K, above 3072 \u2192 4K; the highest offered tier at or below that, otherwise the model default). An explicit aspect_ratio or resolution overrides only its own value. For models that render an exact canvas, each side must be at most 1280 before any model upscale.",
           "example": 1024
         },
         "hide_watermark": {
@@ -165,9 +166,9 @@
           "type": "integer",
           "minimum": 0,
           "exclusiveMinimum": true,
-          "maximum": 1280,
+          "maximum": 4096,
           "default": 1024,
-          "description": "Width of the generated image.",
+          "description": "Width of the generated image, in pixels (max 4096). For models that list aspect ratios, width and height select the nearest aspect_ratio and a resolution tier (long edge above 1536 \u2192 2K, above 3072 \u2192 4K; the highest offered tier at or below that, otherwise the model default). An explicit aspect_ratio or resolution overrides only its own value. For models that render an exact canvas, each side must be at most 1280 before any model upscale.",
           "example": 1024
         },
         "style_references": {
@@ -623,7 +624,7 @@
                     "ADMIN"
                   ],
                   "description": "The API Key type. Admin keys have full access to the API while inference keys are only able to call inference endpoints.",
-                  "example": "ADMIN"
+                  "example": "INFERENCE"
                 },
                 "consumptionLimit": {
                   "type": "object",
@@ -737,8 +738,8 @@
                       "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{3})?Z$"
                     }
                   ],
-                  "description": "The API Key expiration date. If not provided, the key will not expire.",
-                  "example": "2023-10-01 12:00:00+00:00"
+                  "description": "The API Key expiration date, which must be in the future. If not provided, the key will not expire.",
+                  "example": "2030-01-01 00:00:00+00:00"
                 },
                 "ipAllowlist": {
                   "type": "array",
@@ -760,7 +761,15 @@
                 "description"
               ],
               "additionalProperties": false,
-              "description": "The request body for creating a new API key. API key creation is rate limited to 20 requests per minute and a maximum of 500 active API keys per user. VCU (Legacy Diem) is being deprecated in favor of tokenized Diem. Please update your API calls to use Diem instead."
+              "description": "The request body for creating a new API key. API key creation is rate limited to 20 requests per minute and a maximum of 500 active API keys per user. VCU (Legacy Diem) is being deprecated in favor of tokenized Diem. Please update your API calls to use Diem instead.",
+              "example": {
+                "apiKeyType": "INFERENCE",
+                "consumptionLimit": {
+                  "usd": 50
+                },
+                "description": "My app",
+                "limitPeriod": "MONTH"
+              }
             }
           }
         }

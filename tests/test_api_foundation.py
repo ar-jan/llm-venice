@@ -32,11 +32,17 @@ from llm_venice.errors import (
     VeniceResponseError,
 )
 from llm_venice.params import ImageParams, SpeechParams, copy_params
-from llm_venice.results import GeneratedImage, ImageResult, SpeechResult
+from llm_venice.results import GeneratedImage, ImageResult, ModelDeprecation, SpeechResult
 from llm_venice.types import ApiKey, Character, CreatedApiKey, ModelInfo, RateLimits
 
 PNG = b"\x89PNG\r\n\x1a\nbytes"
 WEBP = b"RIFF0000WEBPbytes"
+# Targeted extract of Swagger 20261205.134050: request schemas and resources.
+FIXTURE = Path(__file__).parent / "fixtures/openapi.json"
+
+
+def dated_fixture():
+    return json.loads(FIXTURE.read_text())
 
 
 def response(**kwargs):
@@ -101,14 +107,18 @@ def test_mutated_params_revalidated_at_request_boundary():
 
 
 def test_endpoint_limits_match_dated_fixture():
-    fixture = json.loads((Path(__file__).parent / "fixtures/openapi-2026-10-26.json").read_text())
+    fixture = dated_fixture()
     image = fixture["schemas"]["GenerateImageRequest"]["properties"]
-    assert image["width"]["maximum"] == 1280
+    for side in ("width", "height"):
+        bounds = image[side]
+        assert (bounds["minimum"], bounds["exclusiveMinimum"], bounds["maximum"]) == (0, True, 4096)
+        for value in (1, bounds["maximum"]):
+            assert getattr(ImageParams.model_validate({side: value}), side) == value
+        for value in (bounds["minimum"], bounds["maximum"] + 1):
+            with pytest.raises(ValidationError):
+                ImageParams.model_validate({side: value})
     assert "minimum" not in image["steps"]
     assert ImageParams(width=1, steps=200).width == 1
-    for value in (0, 1281):
-        with pytest.raises(ValidationError):
-            ImageParams(width=value)
     assert set(image["quality"]["enum"]) == {"low", "medium", "high"}
     speech = fixture["schemas"]["CreateSpeechRequestSchema"]["properties"]
     for speed in (speech["speed"]["minimum"], speech["speed"]["maximum"]):
@@ -127,13 +137,28 @@ def test_endpoint_limits_match_dated_fixture():
             UpscaleInput(creativity=creativity)
 
 
+def test_image_prompt_controls_and_attribution_match_dated_fixture():
+    image = dated_fixture()["schemas"]["GenerateImageRequest"]["properties"]
+    declared = ImageParams.model_json_schema()["properties"]
+    for name in ("enhance_prompt", "disable_prompt_optimization_thinking"):
+        assert declared[name]["anyOf"][0]["type"] == image[name]["type"]
+    anon_schema = declared["anon_user_id"]["anyOf"][0]
+    for key in ("minLength", "maxLength", "pattern"):
+        assert anon_schema[key] == image["anon_user_id"][key]
+    assert ImageParams(anon_user_id=image["anon_user_id"]["example"]).anon_user_id == "end-user-123"
+    assert ImageParams(anon_user_id=" ~|" + "x" * 125).anon_user_id is not None
+    for value in ("", "x" * 129, "caf\u00e9", "tab\tid", "a||b"):
+        with pytest.raises(ValidationError):
+            ImageParams(anon_user_id=value)
+
+
 @pytest.mark.parametrize(
     "resource_name, kind",
     [("GET /api_keys", ApiKey), ("POST /api_keys", CreatedApiKey)],
 )
 def test_api_key_types_match_dated_fixture(resource_name, kind):
     """Each key type declares exactly the wire fields of the response it describes."""
-    fixture = json.loads((Path(__file__).parent / "fixtures/openapi-2026-10-26.json").read_text())
+    fixture = dated_fixture()
     schema = fixture["resources"][resource_name]["response"]["content"]["application/json"]
     data = schema["schema"]["properties"]["data"]
     item = data.get("items", data)
@@ -230,6 +255,53 @@ def test_images_preserve_partial_moderation_and_format():
         ).content_policy_violation_count
         == 2
     )
+
+
+def test_image_headers_carry_enhanced_prompt_and_deprecation():
+    images = {"images": [base64.b64encode(PNG).decode()]}
+    plain = parse_image(response(json=images), "m", None)
+    assert plain.enhanced_prompt is None and plain.deprecation is None
+    result = parse_image(
+        response(
+            json=images,
+            headers={
+                "x-venice-enhanced-prompt": "A%20lighthouse%2C%201%2B1%20%E2%86%92%20dusk",
+                "x-venice-deprecated": "true",
+                "x-venice-model-deprecation-date": "2026-12-01T00:00:00.000Z",
+                "x-venice-deprecated-replacement": "new-model",
+            },
+        ),
+        "m",
+        None,
+    )
+    assert result.enhanced_prompt == "A lighthouse, 1+1 \u2192 dusk"
+    assert result.deprecation == ModelDeprecation(
+        deprecated=True, date="2026-12-01T00:00:00.000Z", replacement="new-model"
+    )
+    scheduled = parse_image(
+        response(json=images, headers={"x-venice-model-deprecation-warning": "Moving soon"}),
+        "m",
+        None,
+    )
+    assert scheduled.deprecation == ModelDeprecation(warning="Moving soon")
+
+
+def test_unexpected_advisory_headers_do_not_fail_generation():
+    """The images are already paid for, so odd advisory values are ignored."""
+    result = parse_image(
+        response(
+            json={"images": [base64.b64encode(PNG).decode()]},
+            headers={
+                "x-venice-deprecated": "maybe",
+                "x-venice-deprecated-replacement": " ",
+                "x-venice-enhanced-prompt": "%20",
+            },
+        ),
+        "m",
+        None,
+    )
+    assert result.images[0].data == PNG
+    assert result.deprecation is None and result.enhanced_prompt is None
 
 
 @pytest.mark.parametrize(
