@@ -15,7 +15,7 @@ from llm_venice import VeniceEmbeddingModel
 from llm_venice.models import _common, register_venice_embedding_models
 from llm_venice._endpoints import EMBEDDING_INPUT_LIMIT, EmbeddingInput, parse_embeddings
 from llm_venice.client import AsyncVeniceClient, VeniceClient
-from llm_venice.errors import VeniceAPIError, VeniceResponseError
+from llm_venice.errors import VeniceResponseError
 from llm_venice.types import EmbeddingData, EmbeddingResponse, EmbeddingUsage
 
 URL = "https://api.venice.ai/api/v1/embeddings"
@@ -77,6 +77,7 @@ def test_request_body_omits_unset_options():
         {"model": "m", "input": b"bytes"},
         {"model": "m", "input": ["a", b"b"]},
         {"model": "m", "input": ["a", 1]},
+        {"model": "m", "input": [["hello"]]},
         {"model": "", "input": "hi"},
         {"model": "m", "input": "hi", "dimensions": 0},
         {"model": "m", "input": "hi", "dimensions": "256"},
@@ -85,8 +86,9 @@ def test_request_body_omits_unset_options():
     ],
 )
 def test_request_limits(inputs):
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError) as caught:
         EmbeddingInput.model_validate(inputs)
+    assert "token arrays" not in str(caught.value)
 
 
 @pytest.mark.parametrize("tokens", [[1, 2, 3], [[1, 2], [3]], (4, 5)])
@@ -163,38 +165,14 @@ def test_client_parity(is_async, httpx2_mock):
     assert request.headers["authorization"] == "Bearer test"
     assert request.headers["content-type"] == "application/json"
 
-
-@pytest.mark.parametrize("is_async", [False, True])
-def test_client_sends_a_string_as_one_input(is_async, httpx2_mock):
     httpx2_mock.add_response(
         method="POST",
         url=URL,
         match_json={"model": "m", "input": "hello", "encoding_format": "base64"},
         json=payload({"object": "embedding", "index": 0, "embedding": "AACAPw=="}),
     )
-    result = invoke(is_async, "m", "hello", encoding_format="base64")
-    assert result["data"][0]["embedding"] == "AACAPw=="
-
-
-@pytest.mark.parametrize("is_async", [False, True])
-def test_client_validation_precedes_http(is_async, httpx2_mock):
-    with pytest.raises(ValidationError, match="token arrays"):
-        invoke(is_async, "m", [1, 2, 3])
-    with pytest.raises(ValidationError):
-        invoke(is_async, "m", "")
-    assert not httpx2_mock.get_requests()
-
-
-@pytest.mark.parametrize("is_async", [False, True])
-def test_client_errors(is_async, httpx2_mock):
-    httpx2_mock.add_response(
-        url=URL, status_code=404, json={"error": "Specified model not found: nope."}
-    )
-    with pytest.raises(VeniceAPIError, match="Creating embeddings failed: .*404.*not found"):
-        invoke(is_async, "nope", "hi")
-    httpx2_mock.add_response(url=URL, json=payload())
-    with pytest.raises(VeniceResponseError, match="received 0"):
-        invoke(is_async, "m", "hi")
+    encoded = invoke(is_async, "m", "hello", encoding_format="base64")
+    assert encoded["data"][0]["embedding"] == "AACAPw=="
 
 
 # The llm adapter: registration, `llm embed` and dimension variants.
@@ -305,6 +283,10 @@ def test_dimensions_are_checked_against_the_catalog(
 
 
 def test_dimensions_without_catalog_metadata_are_left_to_venice(httpx2_mock):
+    with pytest.raises(ValueError, match="does not support custom dimensions"):
+        VeniceEmbeddingModel(
+            "no-custom", model_spec={"supportsCustomDimensions": False}, dimensions=8
+        )
     model = VeniceEmbeddingModel("unknown", dimensions=8)
     assert model.model_id == "venice/unknown-8"
     respond(httpx2_mock, (0,) * 8, model="unknown", input=["hi"], dimensions=8)

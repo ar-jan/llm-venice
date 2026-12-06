@@ -50,6 +50,8 @@ class VeniceEmbeddingModel(EmbeddingModel):
     def _check_dimensions(self, dimensions: Any) -> None:
         if type(dimensions) is not int or dimensions < 1:
             raise ValueError("dimensions must be a positive integer")
+        if self.model_spec.get("supportsCustomDimensions") is False:
+            raise ValueError(f"venice/{self.model_name} does not support custom dimensions")
         native = _positive_int(self.model_spec.get("embeddingDimensions"))
         if native is None:
             # No catalog entry for this model: leave the check to Venice.

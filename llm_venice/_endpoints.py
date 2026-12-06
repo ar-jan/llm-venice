@@ -187,12 +187,19 @@ EMBEDDING_INPUT_LIMIT = 2048
 _EmbeddingText = Annotated[str, Field(strict=True)]
 
 
+def _is_int_sequence(value: Any) -> bool:
+    if not isinstance(value, (list, tuple)) or not value:
+        return False
+    items = cast(list[Any] | tuple[Any, ...], value)
+    return all(type(item) is int for item in items)
+
+
 def _is_token_ids(value: Any) -> bool:
     """Whether ``value`` looks like token IDs (ints, or lists of ints) rather than text."""
     if not isinstance(value, (list, tuple)) or not value:
         return False
     items = cast(list[Any] | tuple[Any, ...], value)
-    return all(type(item) is int or isinstance(item, (list, tuple)) for item in items)
+    return _is_int_sequence(items) or all(_is_int_sequence(item) for item in items)
 
 
 class EmbeddingInput(_Input):

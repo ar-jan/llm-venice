@@ -3097,19 +3097,7 @@
             }
           }
         }
-      },
-      "parameters": [
-        {
-          "description": "Supported compression encodings (gzip, br)",
-          "in": "header",
-          "name": "Accept-Encoding",
-          "required": false,
-          "schema": {
-            "example": "gzip, br",
-            "type": "string"
-          }
-        }
-      ]
+      }
     }
   }
 }
