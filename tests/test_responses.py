@@ -28,7 +28,7 @@ from llm_venice.models.responses import (
 )
 
 URL = "https://api.venice.ai/api/v1/responses"
-FIXTURE = Path(__file__).parent / "fixtures/openapi-2026-11-22.json"
+FIXTURE = Path(__file__).parent / "fixtures/openapi.json"
 REASONING_SPEC = {"capabilities": {"supportsReasoning": True}}
 
 
