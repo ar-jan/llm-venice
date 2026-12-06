@@ -9,7 +9,7 @@ import llm
 from pydantic import ValidationError
 from click.testing import CliRunner
 
-from llm_venice import AsyncVeniceImage, ModelDeprecation, VeniceImage
+from llm_venice import AsyncVeniceImage, ContentViolationError, ModelDeprecation, VeniceImage
 from llm_venice.constants import ENDPOINT_IMAGE_GENERATE
 from llm_venice.models import _common
 from llm_venice._notices import VeniceNotice
@@ -828,6 +828,21 @@ def test_http_error_raises_model_error(mock_venice_api_key, httpx2_mock):
         # Should raise ModelError with API error message
         with pytest.raises(llm.ModelError, match="429.*Rate limit exceeded"):
             list(model.execute(prompt, False, response, None))
+
+
+def test_model_error_boundary_prefixes_content_violation_model():
+    source = ContentViolationError(
+        "Generating image",
+        422,
+        "Unprocessable Content",
+        detail="Refused",
+        recommended_model="chroma",
+    )
+    with pytest.raises(llm.ModelError) as caught:
+        with _common.model_error_boundary():
+            raise source
+    assert str(caught.value) == source.describe(model_prefix="venice/")
+    assert caught.value.__cause__ is source
 
 
 def test_invalid_base64_data_raises_model_error(mock_venice_api_key, httpx2_mock):
