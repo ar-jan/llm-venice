@@ -19,7 +19,7 @@ from llm_venice.errors import VeniceAPIError, VeniceResponseError
 from llm_venice.types import EmbeddingData, EmbeddingResponse, EmbeddingUsage
 
 URL = "https://api.venice.ai/api/v1/embeddings"
-FIXTURE = Path(__file__).parent / "fixtures/openapi-2026-11-22.json"
+FIXTURE = Path(__file__).parent / "fixtures/openapi.json"
 
 
 def embedding(index, vector=(0.5, -1.0)):
