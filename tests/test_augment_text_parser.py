@@ -17,7 +17,7 @@ from llm_venice.errors import VeniceAPIError, VeniceResponseError
 from llm_venice.types import AugmentTextParserResponse
 
 URL = "https://api.venice.ai/api/v1/augment/text-parser"
-FIXTURE = Path(__file__).parent / "fixtures/openapi-2026-11-22.json"
+FIXTURE = Path(__file__).parent / "fixtures/openapi.json"
 PDF = b"%PDF-1.4\n%binary\x00\xff"
 DOCX = b"PK\x03\x04\x14\x00docx"
 PARSED = {"text": "Hello Venice", "tokens": 3}
