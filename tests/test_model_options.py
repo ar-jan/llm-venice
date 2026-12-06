@@ -193,6 +193,34 @@ def test_reasoning_capabilities(cls):
     assert cls(model_id="m").Options(reasoning_effort="future").reasoning_effort == "future"
 
 
+def test_reasoning_object_effort_uses_the_same_catalog_choices():
+    """-o reasoning '{"effort": ...}' cannot bypass the reasoning_effort check."""
+    supported = VeniceChat(
+        model_id="m",
+        model_spec={
+            "capabilities": {
+                "supportsReasoningEffort": True,
+                "reasoningEffortOptions": ["low", "high"],
+            }
+        },
+    )
+    options = supported.Options.model_validate({"reasoning": '{"effort": "low"}'})
+    assert options.reasoning == {"effort": "low"}
+    with pytest.raises(ValidationError, match="reasoning.effort"):
+        supported.Options.model_validate({"reasoning": {"effort": "medium"}})
+    unsupported = VeniceChat(
+        model_id="m", model_spec={"capabilities": {"supportsReasoningEffort": False}}
+    )
+    with pytest.raises(ValidationError, match="reasoning.effort"):
+        unsupported.Options(reasoning={"effort": "low"})
+    # Disabling reasoning or asking for a summary does not involve effort.
+    assert unsupported.Options(reasoning={"enabled": False}).reasoning == {"enabled": False}
+    # Without catalog choices any effort passes, as for reasoning_effort.
+    assert VeniceChat(model_id="m").Options(reasoning={"effort": "future"}).reasoning == {
+        "effort": "future"
+    }
+
+
 def test_tts_uses_model_specific_defaults_and_validation(
     tmp_path, monkeypatch, httpx2_mock, cli_runner, mock_venice_api_key
 ):
