@@ -73,6 +73,23 @@ def _image_file(image: ImageInput) -> tuple[str, bytes] | tuple[str, bytes, str]
     return filename, content, f"image/{format}"
 
 
+def _image_request(image: ImageInput, url: str | None, fields: dict[str, Any]) -> dict[str, Any]:
+    """JSON body when ``image`` is a URL; multipart file upload otherwise."""
+    if url is not None:
+        return {"json": fields}
+    return {"data": ep.form_fields(fields), "files": {"image": _image_file(image)}}
+
+
+async def _async_image_request(
+    image: ImageInput, url: str | None, fields: dict[str, Any]
+) -> dict[str, Any]:
+    """Async counterpart of ``_image_request``; only local file reads use a worker thread."""
+    if url is not None:
+        return {"json": fields}
+    file = await async_file_call(_image_file, image)
+    return {"data": ep.form_fields(fields), "files": {"image": file}}
+
+
 def _image_list(images: Sequence[ImageInput]) -> list[ImageInput]:
     # A str or bytes is a Sequence too, but would be split into characters or ints.
     if isinstance(images, (str, bytes, os.PathLike)):
@@ -467,12 +484,10 @@ class VeniceClient(_Configuration):
         """
         self._ensure_open()
         url = image if ep.is_image_url(image) else None
-        body = ep.BackgroundRemoveInput(image_url=url, anon_user_id=anon_user_id)
-        fields = body.model_dump(exclude_none=True)
-        # A URL goes as JSON; a local image as a multipart upload.
-        request: dict[str, Any] = (
-            {"json": fields} if url else {"data": fields, "files": {"image": _image_file(image)}}
+        fields = ep.BackgroundRemoveInput(image_url=url, anon_user_id=anon_user_id).model_dump(
+            exclude_none=True
         )
+        request = _image_request(image, url, fields)
         response = self._send("POST", "image/background-remove", ep.BACKGROUND_ACTION, **request)
         return ep.parse_binary_image(response, ep.BACKGROUND_ACTION)
 
@@ -492,16 +507,13 @@ class VeniceClient(_Configuration):
         use Venice's defaults (see ``ImageEditOptions``). No catalog checks are made.
         """
         self._ensure_open()
-        url = image if ep.is_image_url(image) else None
-        inputs = ep.SingleImageEditInput.model_validate(
-            {**options, "prompt": prompt, "model": model, "image_url": url}
-        )
-        # A URL goes as JSON; a local image as a multipart upload.
-        request: dict[str, Any] = (
-            {"json": inputs.body()}
-            if url
-            else {"data": ep.form_fields(inputs.body()), "files": {"image": _image_file(image)}}
-        )
+        url = ep.validate_web_url(image) if ep.is_image_url(image) else None
+        fields = ep.ImageEditInput.model_validate(
+            {**options, "prompt": prompt, "model": model}
+        ).body()
+        if url is not None:
+            fields = {"image": url, **fields}
+        request = _image_request(image, url, fields)
         response = self._send("POST", "image/edit", ep.IMAGE_EDIT_ACTION, **request)
         return ep.parse_image_edit(response, ep.IMAGE_EDIT_ACTION)
 
@@ -524,9 +536,11 @@ class VeniceClient(_Configuration):
         """
         self._ensure_open()
         inputs = _image_list(images)
-        urls = [image if ep.is_image_url(image) else None for image in inputs]
+        urls = ep.validate_image_urls(
+            [image if ep.is_image_url(image) else None for image in inputs]
+        )
         body = ep.MultiImageEditInput.model_validate(
-            {**options, "prompt": prompt, "model": model, "image_urls": urls}
+            {**options, "prompt": prompt, "model": model}
         ).body()
         request = _multi_edit_request(inputs, urls, body)
         response = self._send("POST", "image/multi-edit", ep.MULTI_EDIT_ACTION, **request)
@@ -920,13 +934,10 @@ class AsyncVeniceClient(_Configuration):
         """
         self._ensure_open()
         url = image if ep.is_image_url(image) else None
-        body = ep.BackgroundRemoveInput(image_url=url, anon_user_id=anon_user_id)
-        fields = body.model_dump(exclude_none=True)
-        # A URL goes as JSON; a local image as a multipart upload.
-        request: dict[str, Any] = {"json": fields}
-        if not url:
-            file = await async_file_call(_image_file, image)
-            request = {"data": fields, "files": {"image": file}}
+        fields = ep.BackgroundRemoveInput(image_url=url, anon_user_id=anon_user_id).model_dump(
+            exclude_none=True
+        )
+        request = await _async_image_request(image, url, fields)
         response = await self._send(
             "POST", "image/background-remove", ep.BACKGROUND_ACTION, **request
         )
@@ -948,15 +959,13 @@ class AsyncVeniceClient(_Configuration):
         use Venice's defaults (see ``ImageEditOptions``). No catalog checks are made.
         """
         self._ensure_open()
-        url = image if ep.is_image_url(image) else None
-        inputs = ep.SingleImageEditInput.model_validate(
-            {**options, "prompt": prompt, "model": model, "image_url": url}
-        )
-        # A URL goes as JSON; a local image as a multipart upload.
-        request: dict[str, Any] = {"json": inputs.body()}
-        if not url:
-            file = await async_file_call(_image_file, image)
-            request = {"data": ep.form_fields(inputs.body()), "files": {"image": file}}
+        url = ep.validate_web_url(image) if ep.is_image_url(image) else None
+        fields = ep.ImageEditInput.model_validate(
+            {**options, "prompt": prompt, "model": model}
+        ).body()
+        if url is not None:
+            fields = {"image": url, **fields}
+        request = await _async_image_request(image, url, fields)
         response = await self._send("POST", "image/edit", ep.IMAGE_EDIT_ACTION, **request)
         return ep.parse_image_edit(response, ep.IMAGE_EDIT_ACTION)
 
@@ -979,11 +988,17 @@ class AsyncVeniceClient(_Configuration):
         """
         self._ensure_open()
         inputs = _image_list(images)
-        urls = [image if ep.is_image_url(image) else None for image in inputs]
+        urls = ep.validate_image_urls(
+            [image if ep.is_image_url(image) else None for image in inputs]
+        )
         body = ep.MultiImageEditInput.model_validate(
-            {**options, "prompt": prompt, "model": model, "image_urls": urls}
+            {**options, "prompt": prompt, "model": model}
         ).body()
-        request = await async_file_call(_multi_edit_request, inputs, urls, body)
+        request: dict[str, Any] = (
+            {"json": {**body, "images": urls}}
+            if all(urls)
+            else await async_file_call(_multi_edit_request, inputs, urls, body)
+        )
         response = await self._send("POST", "image/multi-edit", ep.MULTI_EDIT_ACTION, **request)
         return ep.parse_image_edit(response, ep.MULTI_EDIT_ACTION)
 

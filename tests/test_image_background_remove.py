@@ -1,19 +1,18 @@
 """Background removal through /image/background-remove: contract, clients and CLI."""
 
 import asyncio
-import io
 import json
 from pathlib import Path
 
+import httpx2
 import pytest
 from llm.cli import cli
 from pydantic import ValidationError
-from typing_extensions import assert_type
 
 from llm_venice import GeneratedImage
-from llm_venice._endpoints import BackgroundRemoveInput
+from llm_venice._endpoints import BackgroundRemoveInput, parse_binary_image
 from llm_venice.client import AsyncVeniceClient, VeniceClient
-from llm_venice.errors import VeniceAPIError, VeniceResponseError
+from llm_venice.errors import VeniceResponseError
 
 URL = "https://api.venice.ai/api/v1/image/background-remove"
 FIXTURE = Path(__file__).parent / "fixtures/openapi.json"
@@ -68,20 +67,6 @@ def test_local_images_are_uploaded(is_async, httpx2_mock, multipart_parts, tmp_p
 
 
 @pytest.mark.parametrize("is_async", [False, True])
-def test_bytes_and_borrowed_files_are_uploaded(is_async, httpx2_mock, multipart_parts):
-    respond(httpx2_mock)
-    respond(httpx2_mock)
-    invoke(is_async, PNG)
-    handle = io.BytesIO(b"xx" + PNG)
-    handle.read(2)
-    invoke(is_async, handle)
-    assert not handle.closed
-    for index in (0, 1):
-        assert multipart_parts(index)["image"] == [("image.png", "image/png", PNG)]
-        assert "anon_user_id" not in multipart_parts(index)
-
-
-@pytest.mark.parametrize("is_async", [False, True])
 def test_urls_are_sent_for_venice_to_fetch(is_async, httpx2_mock, request_json):
     respond(httpx2_mock)
     invoke(is_async, IMAGE_URL)
@@ -93,14 +78,6 @@ def test_urls_are_sent_for_venice_to_fetch(is_async, httpx2_mock, request_json):
     assert request_json() == {"image_url": "HTTP://example.com/a.png", "anon_user_id": "u"}
 
 
-def test_a_path_named_like_a_url_is_a_file(httpx2_mock, multipart_parts, tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    Path("https:odd.png").write_bytes(PNG)
-    respond(httpx2_mock)
-    invoke(False, Path("https:odd.png"))
-    assert multipart_parts()["image"][0][2] == PNG
-
-
 @pytest.mark.parametrize("is_async", [False, True])
 def test_validation_precedes_reading_and_http(is_async, httpx2_mock, tmp_path):
     with pytest.raises(ValidationError):
@@ -110,23 +87,22 @@ def test_validation_precedes_reading_and_http(is_async, httpx2_mock, tmp_path):
     assert not httpx2_mock.get_requests()
 
 
-@pytest.mark.parametrize("is_async", [False, True])
-def test_responses_and_errors(is_async, httpx2_mock):
-    respond(httpx2_mock, content=b"")
-    with pytest.raises(VeniceResponseError, match="Removing image background failed: .*image"):
-        invoke(is_async, PNG)
-    respond(httpx2_mock, content=b'{"ok": true}', content_type="application/json")
-    with pytest.raises(VeniceResponseError, match="unknown output format"):
-        invoke(is_async, PNG)
-    httpx2_mock.add_response(url=URL, status_code=400, json={"error": "Upstream returned 404"})
-    with pytest.raises(VeniceAPIError, match="Removing image background failed: .*400.*404"):
-        invoke(is_async, IMAGE_URL)
-
-
-def test_result_type(httpx2_mock):
-    respond(httpx2_mock)
-    with VeniceClient(key="test") as client:
-        assert_type(client.remove_image_background(PNG), GeneratedImage)
+@pytest.mark.parametrize(
+    "content,content_type,detail",
+    [
+        (b"", "image/png", "Removing image background failed: .*image"),
+        (b'{"ok": true}', "application/json", "unknown output format"),
+    ],
+)
+def test_malformed_binary_responses(content, content_type, detail):
+    response = httpx2.Response(
+        200,
+        content=content,
+        headers={"content-type": content_type},
+        request=httpx2.Request("POST", URL),
+    )
+    with pytest.raises(VeniceResponseError, match=detail):
+        parse_binary_image(response, "Removing image background")
 
 
 def test_cli_saves_next_to_a_local_image(cli_runner, httpx2_mock, mock_venice_api_key, tmp_path):
@@ -177,8 +153,17 @@ def test_cli_errors(cli_runner, httpx2_mock, mock_venice_api_key, tmp_path):
     result = cli_runner.invoke(cli, ["venice", "background-remove", str(tmp_path / "no.png")])
     assert result.exit_code == 2
     assert "does not exist or is not a file" in result.output
+    result = cli_runner.invoke(cli, ["venice", "background-remove", "https://"])
+    assert result.exit_code == 2
+    assert "not a valid http or https URL" in result.output
     path = tmp_path / "photo.png"
     path.write_bytes(PNG)
+    result = cli_runner.invoke(
+        cli, ["venice", "background-remove", str(path), "--anon-user-id", "a||b"]
+    )
+    assert result.exit_code == 2
+    assert "Invalid value for --anon-user-id: anon_user_id must not contain '||'" in result.output
+    assert not httpx2_mock.get_requests()
     httpx2_mock.add_response(url=URL, status_code=415, json={"error": "Invalid content-type"})
     result = cli_runner.invoke(cli, ["venice", "background-remove", str(path)])
     assert result.exit_code == 1

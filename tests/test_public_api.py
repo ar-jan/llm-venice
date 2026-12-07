@@ -129,7 +129,7 @@ def test_installed_wheel_consumer_types(installed_wheel):
 from typing_extensions import assert_type
 from llm_venice import (
     VeniceClient, AsyncVeniceClient, ImageParams, SpeechParams,
-    ImageResult, GeneratedImage, SpeechResult, SpeechStream, AsyncSpeechStream,
+    ImageResult, ImageEditResult, GeneratedImage, SpeechResult, SpeechStream, AsyncSpeechStream,
     load_catalog, refresh_catalog, VeniceError, VeniceAPIError, MissingKeyError,
     VeniceWebSearch, VeniceXSearch, venice_augment_search, venice_augment_search_exa,
 )
@@ -158,6 +158,10 @@ def use(client: VeniceClient) -> None:
     assert_type(client.generate_image("model", "hello", ImageParams(image_format="webp")), ImageResult)
     assert_type(client.generate_speech("model", "hello", SpeechParams(voice="custom")), SpeechResult)
     assert_type(client.upscale_image(b"image"), GeneratedImage)
+    assert_type(client.list_image_styles(), list[str])
+    assert_type(client.remove_image_background(b"image"), GeneratedImage)
+    assert_type(client.edit_image(b"image", "hello", aspect_ratio="16:9"), ImageEditResult)
+    assert_type(client.multi_edit_image([b"image"], "hello", quality="high"), ImageEditResult)
     with client.stream_speech("model", "hello") as stream:
         assert_type(stream, SpeechStream)
         assert_type(stream.save("audio.wav"), Path)
@@ -168,7 +172,11 @@ def use(client: VeniceClient) -> None:
 
 async def use_async(client: AsyncVeniceClient) -> None:
     assert_type(await client.list_models(), list[ModelInfo])
+    assert_type(await client.list_image_styles(), list[str])
     assert_type(await client.generate_image("model", "hello"), ImageResult)
+    assert_type(await client.remove_image_background(b"image"), GeneratedImage)
+    assert_type(await client.edit_image(b"image", "hello"), ImageEditResult)
+    assert_type(await client.multi_edit_image([b"image"], "hello"), ImageEditResult)
     assert_type(await client.generate_speech("model", "hello"), SpeechResult)
     assert_type(await client.augment_search("query"), AugmentSearchResponse)
     async with client.stream_speech("model", "hello") as stream:

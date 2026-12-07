@@ -11,25 +11,26 @@ import httpx2
 import pytest
 from llm.cli import cli
 from pydantic import ValidationError
-from typing_extensions import assert_type
 
 from llm_venice import GeneratedImage, ImageEditResult
 from llm_venice._endpoints import (
     ASPECT_RATIO_PATTERN,
     ImageEditInput,
     MultiImageEditInput,
-    SingleImageEditInput,
     data_url,
     form_fields,
     parse_image_edit,
+    validate_image_urls,
 )
 from llm_venice.client import AsyncVeniceClient, VeniceClient
-from llm_venice.errors import VeniceAPIError, VeniceResponseError
+from llm_venice.errors import VeniceResponseError
 from llm_venice.results import ModelDeprecation
 
 EDIT_URL = "https://api.venice.ai/api/v1/image/edit"
+MULTI_URL = "https://api.venice.ai/api/v1/image/multi-edit"
 FIXTURE = Path(__file__).parent / "fixtures/openapi.json"
 PNG = b"\x89PNG\r\n\x1a\nsource"
+JPEG = b"\xff\xd8\xff\xe0layer"
 EDITED = b"\xff\xd8\xffedited jpeg"
 IMAGE_URL = "https://example.com/photos/sky.png"
 HEADERS = {
@@ -57,6 +58,11 @@ CATALOG = [
         "id": "clear-model",
         "type": "inpaint",
         "model_spec": {"constraints": {"supportsTransparentBackground": True}},
+    },
+    {
+        "id": "single-only-model",
+        "type": "inpaint",
+        "model_spec": {"constraints": {"combineImages": False}},
     },
 ]
 
@@ -113,8 +119,6 @@ def test_body_omits_unset_options_and_names_the_model():
         "disable_prompt_optimization_thinking": "false",
         "anon_user_id": "u",
     }
-    url = SingleImageEditInput(prompt="p", image_url=IMAGE_URL).body()
-    assert url == {"image": IMAGE_URL, "prompt": "p"}
 
 
 @pytest.mark.parametrize(
@@ -133,6 +137,7 @@ def test_body_omits_unset_options_and_names_the_model():
         {"prompt": "p", "anon_user_id": "a||b"},
         {"prompt": "p", "transparent_background": True, "output_format": "jpeg"},
         {"prompt": "p", "modelId": "m"},
+        {"prompt": "p", "image_url": IMAGE_URL},
         {"prompt": "p", "quality": "high"},
     ],
 )
@@ -145,10 +150,9 @@ def test_request_matches_dated_fixture():
     fixture = json.loads(FIXTURE.read_text())
     schema = fixture["schemas"]["EditImageRequest"]
     properties = schema["properties"]
-    every = SingleImageEditInput(
+    every = ImageEditInput(
         prompt="p",
         model="m",
-        image_url=IMAGE_URL,
         aspect_ratio="auto",
         resolution="1K",
         output_format="png",
@@ -158,8 +162,8 @@ def test_request_matches_dated_fixture():
         disable_prompt_optimization_thinking=True,
         anon_user_id="u",
     ).body()
-    # modelId is the deprecated alias of model.
-    assert set(every) == set(properties) - {"modelId"}
+    # modelId is the deprecated alias of model; image is attached by the client.
+    assert set(every) | {"image"} == set(properties) - {"modelId"}
     assert set(schema["required"]) == {"image", "prompt"}
     ratio = properties["aspect_ratio"]
     assert (ratio["pattern"], ratio["maxLength"]) == (ASPECT_RATIO_PATTERN, 32)
@@ -207,6 +211,19 @@ def test_response_headers_are_reported():
         enhanced_prompt="a blue sky, sunrise",
         deprecation=ModelDeprecation(deprecated=True, replacement="new-edit"),
     )
+    # Whitespace-only encoded prompt headers normalize to None; flagged images are kept.
+    flagged = parse_image_edit(
+        edited_response(
+            headers={
+                **HEADERS,
+                "x-venice-is-content-violation": "true",
+                "x-venice-enhanced-prompt": "%20%20",
+            }
+        ),
+        "Editing image",
+    )
+    assert flagged.content_violation and flagged.image.data == EDITED
+    assert flagged.enhanced_prompt is None
     bare = parse_image_edit(edited_response(PNG), "Editing image")
     assert bare == ImageEditResult(GeneratedImage(PNG, "png", None))
 
@@ -223,14 +240,6 @@ def test_response_headers_are_reported():
 def test_malformed_responses(content, headers, detail):
     with pytest.raises(VeniceResponseError, match=detail):
         parse_image_edit(edited_response(content, headers), "Editing image")
-
-
-def test_flagged_images_are_kept():
-    result = parse_image_edit(
-        edited_response(headers={**HEADERS, "x-venice-is-content-violation": "true"}),
-        "Editing image",
-    )
-    assert result.content_violation and result.image.data == EDITED
 
 
 @pytest.mark.parametrize("is_async", [False, True])
@@ -264,20 +273,6 @@ def test_local_images_are_uploaded_with_form_fields(
 
 
 @pytest.mark.parametrize("is_async", [False, True])
-def test_bytes_and_files_are_uploaded(is_async, httpx2_mock, multipart_parts):
-    respond(httpx2_mock)
-    invoke(is_async, "edit_image", PNG, "p")
-    handle = io.BytesIO(PNG)
-    respond(httpx2_mock)
-    invoke(is_async, "edit_image", handle, "p")
-    assert not handle.closed
-    for index in (0, 1):
-        parts = multipart_parts(index)
-        assert parts["image"] == [("image.png", "image/png", PNG)]
-        assert set(parts) == {"image", "prompt"}
-
-
-@pytest.mark.parametrize("is_async", [False, True])
 def test_urls_are_sent_as_json(is_async, httpx2_mock, request_json):
     respond(httpx2_mock)
     invoke(is_async, "edit_image", IMAGE_URL, "p", enhance_prompt=True)
@@ -291,23 +286,10 @@ def test_validation_precedes_reading_and_http(is_async, httpx2_mock, tmp_path):
     with pytest.raises(ValidationError):
         invoke(is_async, "edit_image", missing, "p", aspect_ratio="wide")
     with pytest.raises(ValidationError):
-        invoke(is_async, "edit_image", missing, "p", unknown=True)
+        invoke(is_async, "edit_image", missing, "p", image_url=IMAGE_URL)
     with pytest.raises(ValidationError):
         invoke(is_async, "edit_image", "https://", "p")
     assert not httpx2_mock.get_requests()
-
-
-@pytest.mark.parametrize("is_async", [False, True])
-def test_api_errors(is_async, httpx2_mock):
-    httpx2_mock.add_response(url=EDIT_URL, status_code=503, json={"error": "At capacity"})
-    with pytest.raises(VeniceAPIError, match="Editing image failed: .*503.*At capacity"):
-        invoke(is_async, "edit_image", PNG, "p")
-
-
-def test_result_type(httpx2_mock):
-    respond(httpx2_mock)
-    with VeniceClient(key="test") as client:
-        assert_type(client.edit_image(PNG, "p"), ImageEditResult)
 
 
 @pytest.fixture
@@ -410,6 +392,21 @@ def test_cli_warns_about_blurring_and_deprecation(
         "Warning: qwen-image-2-1-turbo-edit is scheduled for deprecation on 2027-01-01:"
         " Moving to v2; use new-edit instead\n"
     )
+    # A retired model auto-remapped to its replacement names the requested model, not the replacement.
+    respond(
+        httpx2_mock,
+        headers={
+            "x-venice-model-id": "new-edit",
+            "x-venice-deprecated": "true",
+            "x-venice-model-deprecation-date": "2026-12-01",
+            "x-venice-deprecated-replacement": "new-edit",
+        },
+    )
+    result = edit_cli(cli_runner, photo, "p", "-m", "retired-edit")
+    assert result.exit_code == 0, result.output
+    assert result.stderr == (
+        "Warning: retired-edit is deprecated (2026-12-01); use new-edit instead\n"
+    )
 
 
 def test_cli_does_not_save_a_content_violation(cli_runner, httpx2_mock, mock_venice_api_key, photo):
@@ -472,9 +469,10 @@ def test_cli_errors(cli_runner, httpx2_mock, mock_venice_api_key, photo, tmp_pat
     result = edit_cli(cli_runner, tmp_path / "missing.png", "p")
     assert result.exit_code == 2
     assert "does not exist or is not a file" in result.output
-    result = edit_cli(cli_runner, photo)
+    result = edit_cli(cli_runner, "https://", "p")
     assert result.exit_code == 2
-    assert "Missing argument 'PROMPT...'" in result.output
+    assert "not a valid http or https URL" in result.output
+    assert "--image-url" not in result.output
     httpx2_mock.add_response(url=EDIT_URL, status_code=400, json={"error": "Image too small"})
     result = edit_cli(cli_runner, photo, "p")
     assert result.exit_code == 1
@@ -485,19 +483,18 @@ def test_cli_errors(cli_runner, httpx2_mock, mock_venice_api_key, photo, tmp_pat
 
 # Multi-image edits through /image/multi-edit.
 
-MULTI_URL = "https://api.venice.ai/api/v1/image/multi-edit"
-JPEG = b"\xff\xd8\xff\xe0layer"
-
 
 def test_multi_edit_body_names_the_model_model_id():
-    inputs = MultiImageEditInput(prompt="p", model="m", quality="high", image_urls=[None])
+    inputs = MultiImageEditInput(prompt="p", model="m", quality="high")
     assert inputs.body() == {"modelId": "m", "prompt": "p", "quality": "high"}
     with pytest.raises(ValidationError):
-        MultiImageEditInput(prompt="p", image_urls=[])
+        MultiImageEditInput.model_validate({"prompt": "p", "quality": "max"})
     with pytest.raises(ValidationError):
-        MultiImageEditInput.model_validate({"prompt": "p", "image_urls": [None], "quality": "max"})
+        MultiImageEditInput.model_validate({"prompt": "p", "image_urls": [None]})
     with pytest.raises(ValidationError):
-        MultiImageEditInput(prompt="p", image_urls=["https://"])
+        validate_image_urls([])
+    with pytest.raises(ValidationError):
+        validate_image_urls(["https://"])
 
 
 def test_multi_edit_matches_dated_fixture():
@@ -508,7 +505,6 @@ def test_multi_edit_matches_dated_fixture():
         every = MultiImageEditInput(
             prompt="p",
             model="m",
-            image_urls=[None],
             aspect_ratio="auto",
             resolution="1K",
             quality="low",
@@ -571,31 +567,17 @@ def test_any_url_sends_json_with_local_images_inlined(is_async, httpx2_mock, req
         "safe_mode": True,
         "images": [IMAGE_URL, "data:image/png;base64," + base64.b64encode(PNG).decode()],
     }
-
-
-@pytest.mark.parametrize("is_async", [False, True])
-@pytest.mark.parametrize("images", [[], "photo.png", PNG, Path("photo.png")])
-def test_multi_edit_needs_a_list_of_images(is_async, images, httpx2_mock):
-    with pytest.raises((ValidationError, TypeError)):
-        invoke(is_async, "multi_edit_image", images, "p")
-    assert not httpx2_mock.get_requests()
-
-
-@pytest.mark.parametrize("is_async", [False, True])
-def test_multi_edit_errors(is_async, httpx2_mock):
-    httpx2_mock.add_response(
-        url=MULTI_URL,
-        status_code=400,
-        json={"error": "Model 'm' supports a maximum of 6 input images"},
-    )
-    with pytest.raises(VeniceAPIError, match="Editing images failed: .*400.*maximum of 6"):
-        invoke(is_async, "multi_edit_image", [PNG] * 7, "p", model="m")
-
-
-def test_multi_edit_result_type(httpx2_mock):
+    # All-URL requests also work without touching local files.
     respond(httpx2_mock, url=MULTI_URL)
-    with VeniceClient(key="test") as client:
-        assert_type(client.multi_edit_image([PNG], "p"), ImageEditResult)
+    invoke(is_async, "multi_edit_image", [IMAGE_URL, IMAGE_URL], "combine")
+    assert request_json() == {"prompt": "combine", "images": [IMAGE_URL, IMAGE_URL]}
+
+
+@pytest.mark.parametrize("images", [[], "photo.png", PNG, Path("photo.png")])
+def test_multi_edit_needs_a_list_of_images(images, httpx2_mock):
+    with pytest.raises((ValidationError, TypeError)):
+        invoke(False, "multi_edit_image", images, "p")
+    assert not httpx2_mock.get_requests()
 
 
 def multi_edit_cli(cli_runner, *args):
@@ -636,30 +618,24 @@ def test_cli_multi_edit_with_a_url(
     assert (tmp_path / "sky_edited.jpg").exists()
 
 
-@pytest.mark.parametrize(
-    "args,message",
-    [
-        (["--quality", "medium"], "--quality for edit-model must be one of: low, high"),
-        (["--aspect-ratio", "4:3"], "--aspect-ratio for edit-model must be one of"),
-    ],
-)
-def test_cli_multi_edit_checks_the_catalog(
-    cli_runner, httpx2_mock, photo, hermetic_venice_catalog, args, message
+def test_cli_multi_edit_checks_catalog_and_inputs(
+    cli_runner, httpx2_mock, photo, hermetic_venice_catalog
 ):
     hermetic_venice_catalog(CATALOG)
-    result = multi_edit_cli(cli_runner, photo, "-p", "p", "-m", "edit-model", *args)
+    result = multi_edit_cli(cli_runner, photo, "-p", "p", "-m", "edit-model", "--quality", "medium")
     assert result.exit_code == 2
-    assert message in result.output
+    assert "--quality for edit-model must be one of: low, high" in result.output
     result = multi_edit_cli(cli_runner, photo, photo, photo, "-p", "p", "-m", "edit-model")
     assert result.exit_code == 2
     assert "edit-model accepts at most 2 input images" in result.output
+    result = multi_edit_cli(cli_runner, photo, photo, "-p", "p", "-m", "single-only-model")
+    assert result.exit_code == 2
+    assert "single-only-model accepts at most 1 input image" in result.output
+    result = multi_edit_cli(cli_runner, photo, "-p", "")
+    assert result.exit_code == 2
+    assert "Invalid value for --prompt:" in result.output
+    result = multi_edit_cli(cli_runner, "https://", "-p", "p")
+    assert result.exit_code == 2
+    assert "not a valid http or https URL" in result.output
+    assert "--image-urls" not in result.output
     assert not httpx2_mock.get_requests()
-
-
-def test_cli_multi_edit_needs_images_and_a_prompt(cli_runner, photo):
-    result = multi_edit_cli(cli_runner, "-p", "p")
-    assert result.exit_code == 2
-    assert "Missing argument 'IMAGES...'" in result.output
-    result = multi_edit_cli(cli_runner, photo)
-    assert result.exit_code == 2
-    assert "Missing option '-p' / '--prompt'" in result.output

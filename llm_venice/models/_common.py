@@ -8,7 +8,7 @@ from llm.parts import TextPart
 from pydantic import ValidationError
 from llm_venice.errors import ContentViolationError, VeniceError
 from llm_venice.results import ModelDeprecation
-from llm_venice._notices import VeniceNotice, render_notice
+from llm_venice._notices import VeniceNotice, deprecation_message, render_notice
 
 import sys
 from typing import Any, cast
@@ -72,19 +72,8 @@ def warn_response_deprecation(model: Any, deprecation: ModelDeprecation | None) 
     """Warn when response headers report a deprecation the catalog may not know yet."""
     if deprecation is None:
         return
-    if deprecation.deprecated:
-        message = f"{model.model_id} is deprecated"
-        if deprecation.date:
-            message += f" ({deprecation.date})"
-    elif deprecation.date:
-        message = f"{model.model_id} is scheduled for deprecation on {deprecation.date}"
-    elif deprecation.warning:
-        message = f"{model.model_id} is scheduled for deprecation"
-    else:
-        message = f"{model.model_id} is deprecated"
-    if deprecation.warning:
-        message += f": {deprecation.warning}"
-    _warn_deprecation_once(model, message, deprecation.replacement)
+    message = deprecation_message(model.model_id, deprecation, replacement_prefix="venice/")
+    _warn_deprecation_once(model, message, replacement=None)
 
 
 @contextmanager

@@ -107,6 +107,8 @@ class ImageConstraints(TypedDict, total=False):
     qualities: list[str]
     defaultQuality: str
     supportsTransparentBackground: bool
+    combineImages: bool
+    maxInputImages: int
 
 
 class SpeechConstraints(TypedDict, total=False):

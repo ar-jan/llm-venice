@@ -671,7 +671,7 @@
               "format": "uri"
             }
           ],
-          "description": "The image to edit. Can be either a file upload, a base64-encoded string, or a URL starting with http:// or https://. Image dimensions must be at least 65536 pixels and must not exceed 33177600 pixels. File size must be less than 25MB."
+          "description": "The image to edit. Can be either a file upload, a base64-encoded string, or a URL starting with http:// or https://. Image dimensions must be at least 16384 pixels and must not exceed 33177600 pixels. File size must be less than 25MB."
         },
         "model": {
           "type": "string",
@@ -721,8 +721,8 @@
       "additionalProperties": false,
       "description": "Edit an image based on the supplied prompt.",
       "example": {
-        "prompt": "Colorize",
-        "image": "iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAIAAAB7GkOtAAAAIGNIUk0A..."
+        "prompt": "Turn the scene into a snowy winter evening",
+        "image": "https://venice.ai/samples/gpt-image-2-6-flare/hero.webp"
       }
     },
     "MultiEditImageRequest": {
@@ -780,7 +780,7 @@
             "description": "Image as a base64-encoded string or a URL starting with http:// or https://"
           },
           "minItems": 1,
-          "description": "Images used for multi-editing (minimum 1). The maximum is model-specific \u2014 see `capabilities.maxInputImages` from GET /api/v1/models. The first image is treated as the base image, and the remaining images are used as edit layers/masks. Each image can be a base64-encoded string or a URL starting with http:// or https://. Image dimensions must be at least 65536 pixels and must not exceed 33177600 pixels. File size must be less than 25MB."
+          "description": "Images used for multi-editing (minimum 1). The maximum is model-specific \u2014 see `capabilities.maxInputImages` from GET /api/v1/models. The first image is treated as the base image, and the remaining images are used as edit layers/masks. Each image can be a base64-encoded string or a URL starting with http:// or https://. Image dimensions must be at least 16384 pixels and must not exceed 33177600 pixels. File size must be less than 25MB."
         },
         "quality": {
           "type": "string",
@@ -3743,6 +3743,8 @@
                         "wan-2-7-pro-edit",
                         "flux-2-max-edit",
                         "flux-3-image-edit",
+                        "flux-3-1-image-edit",
+                        "flux-3-1-image-fast-edit",
                         "gpt-image-2-5-flare-edit",
                         "gpt-image-2-5-sunburst-edit",
                         "gpt-image-2-6-sunburst-edit",
@@ -3750,6 +3752,7 @@
                         "gpt-image-2-edit",
                         "gpt-image-1-5-edit",
                         "ideogram-v4-5-edit",
+                        "ideogram-v4-6-edit",
                         "nano-banana-2-edit",
                         "nano-banana-2-1-edit",
                         "nano-banana-pro-edit",
@@ -3798,6 +3801,8 @@
                         "wan-2-7-pro-edit",
                         "flux-2-max-edit",
                         "flux-3-image-edit",
+                        "flux-3-1-image-edit",
+                        "flux-3-1-image-fast-edit",
                         "gpt-image-2-5-flare-edit",
                         "gpt-image-2-5-sunburst-edit",
                         "gpt-image-2-6-sunburst-edit",
@@ -3805,6 +3810,7 @@
                         "gpt-image-2-edit",
                         "gpt-image-1-5-edit",
                         "ideogram-v4-5-edit",
+                        "ideogram-v4-6-edit",
                         "nano-banana-2-edit",
                         "nano-banana-2-1-edit",
                         "nano-banana-pro-edit",
@@ -3865,14 +3871,14 @@
             }
           },
           "x-venice-model-deprecation-warning": {
-            "description": "A warning that the model is scheduled for deprecation",
+            "description": "A warning that the model is scheduled for deprecation, or that the requested model was retired and its replacement served the request",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           "x-venice-model-deprecation-date": {
-            "description": "The date the model is scheduled for deprecation",
+            "description": "The date the model is scheduled for deprecation, or the date the requested model was retired",
             "required": false,
             "schema": {
               "type": "string",
@@ -3880,7 +3886,7 @@
             }
           },
           "x-venice-deprecated": {
-            "description": "Present and set to \"true\" when the model is deprecated. Absent otherwise.",
+            "description": "Present and set to \"true\" when the model is deprecated, or when the requested model was retired and its replacement served the request. Absent otherwise.",
             "required": false,
             "schema": {
               "type": "string",
@@ -3890,7 +3896,7 @@
             }
           },
           "x-venice-deprecated-replacement": {
-            "description": "Public API model ID clients should migrate to. Only present when a replacement is published.",
+            "description": "Public API model ID clients should migrate to: the published replacement, or the model that served a request for a retired model. Absent when there is none.",
             "required": false,
             "schema": {
               "type": "string"
@@ -3945,6 +3951,8 @@
                         "wan-2-7-pro-edit",
                         "flux-2-max-edit",
                         "flux-3-image-edit",
+                        "flux-3-1-image-edit",
+                        "flux-3-1-image-fast-edit",
                         "gpt-image-2-5-flare-edit",
                         "gpt-image-2-5-sunburst-edit",
                         "gpt-image-2-6-sunburst-edit",
@@ -3952,10 +3960,13 @@
                         "gpt-image-2-edit",
                         "gpt-image-1-5-edit",
                         "ideogram-v4-5-edit",
+                        "ideogram-v4-6-edit",
                         "nano-banana-2-edit",
                         "nano-banana-2-1-edit",
                         "nano-banana-pro-edit",
                         "nano-banana-2-lite-edit",
+                        "luma-uni-1-edit",
+                        "luma-uni-1-max-edit",
                         "minimax-h3-image-edit",
                         "muse-image-edit",
                         "seedream-v5-lite-edit",
@@ -3998,6 +4009,8 @@
                         "wan-2-7-pro-edit",
                         "flux-2-max-edit",
                         "flux-3-image-edit",
+                        "flux-3-1-image-edit",
+                        "flux-3-1-image-fast-edit",
                         "gpt-image-2-5-flare-edit",
                         "gpt-image-2-5-sunburst-edit",
                         "gpt-image-2-6-sunburst-edit",
@@ -4005,10 +4018,13 @@
                         "gpt-image-2-edit",
                         "gpt-image-1-5-edit",
                         "ideogram-v4-5-edit",
+                        "ideogram-v4-6-edit",
                         "nano-banana-2-edit",
                         "nano-banana-2-1-edit",
                         "nano-banana-pro-edit",
                         "nano-banana-2-lite-edit",
+                        "luma-uni-1-edit",
+                        "luma-uni-1-max-edit",
                         "minimax-h3-image-edit",
                         "muse-image-edit",
                         "seedream-v5-lite-edit",
@@ -4049,14 +4065,14 @@
             }
           },
           "x-venice-model-deprecation-warning": {
-            "description": "A warning that the model is scheduled for deprecation",
+            "description": "A warning that the model is scheduled for deprecation, or that the requested model was retired and its replacement served the request",
             "required": false,
             "schema": {
               "type": "string"
             }
           },
           "x-venice-model-deprecation-date": {
-            "description": "The date the model is scheduled for deprecation",
+            "description": "The date the model is scheduled for deprecation, or the date the requested model was retired",
             "required": false,
             "schema": {
               "type": "string",
@@ -4064,7 +4080,7 @@
             }
           },
           "x-venice-deprecated": {
-            "description": "Present and set to \"true\" when the model is deprecated. Absent otherwise.",
+            "description": "Present and set to \"true\" when the model is deprecated, or when the requested model was retired and its replacement served the request. Absent otherwise.",
             "required": false,
             "schema": {
               "type": "string",
@@ -4074,7 +4090,7 @@
             }
           },
           "x-venice-deprecated-replacement": {
-            "description": "Public API model ID clients should migrate to. Only present when a replacement is published.",
+            "description": "Public API model ID clients should migrate to: the published replacement, or the model that served a request for a retired model. Absent when there is none.",
             "required": false,
             "schema": {
               "type": "string"

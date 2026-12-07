@@ -274,6 +274,18 @@ def is_image_url(image: object) -> TypeGuard[str]:
 
 # Sent as given; Venice fetches the URL, so only its form is checked here.
 WebUrl = Annotated[str, Field(strict=True), AfterValidator(_web_url)]
+_WEB_URL = TypeAdapter(WebUrl)
+_IMAGE_URLS = TypeAdapter(Annotated[list[WebUrl | None], Field(min_length=1)])
+
+
+def validate_web_url(value: str) -> str:
+    """Check that ``value`` is an absolute http(s) URL, raising ValidationError."""
+    return _WEB_URL.validate_python(value)
+
+
+def validate_image_urls(urls: list[str | None]) -> list[str | None]:
+    """Check at least one image and validate any URL entries, raising ValidationError."""
+    return _IMAGE_URLS.validate_python(urls)
 
 
 class AugmentScrapeInput(BaseModel):
@@ -644,7 +656,7 @@ ASPECT_RATIO_PATTERN = r"^(?:auto|\d+(?:\.\d+)?:\d+(?:\.\d+)?)$"
 
 
 class ImageEditInput(BaseModel):
-    """Settings shared by single and multi-image edits; None leaves a field out."""
+    """Settings for single-image edits; None leaves a field out."""
 
     model_config = ConfigDict(extra="forbid")
     prompt: str = Field(min_length=1, max_length=32768)
@@ -673,27 +685,16 @@ class ImageEditInput(BaseModel):
         return body
 
 
-class SingleImageEditInput(ImageEditInput):
-    image_url: WebUrl | None = None
-
-    def body(self, model_key: str = "model") -> dict[str, Any]:
-        body = super().body(model_key)
-        url = body.pop("image_url", None)
-        return {"image": url, **body} if url is not None else body
-
-
 MULTI_EDIT_ACTION = "Editing images"
 
 
 class MultiImageEditInput(ImageEditInput):
+    """Settings for multi-image edits: the edit settings plus ``quality``."""
+
     quality: ImageQuality | None = None
-    # One entry per image, base image first: its URL, or None for a local image.
-    image_urls: list[WebUrl | None] = Field(min_length=1)
 
     def body(self, model_key: str = "modelId") -> dict[str, Any]:
-        body = super().body(model_key)
-        body.pop("image_urls")
-        return body
+        return super().body(model_key)
 
 
 def data_url(file: tuple[str, bytes] | tuple[str, bytes, str]) -> str:
@@ -718,13 +719,14 @@ def parse_image_edit(response: httpx2.Response, action: str) -> ImageEditResult:
         raise VeniceResponseError(action, "Venice flagged a content violation and sent no image")
     image = parse_binary_image(response, action)
     enhanced = _header_text(response, "x-venice-enhanced-prompt")
+    enhanced_prompt = unquote(enhanced).strip() or None if enhanced else None
     return ImageEditResult(
         image,
         model_id=_header_text(response, "x-venice-model-id"),
         model_name=_header_text(response, "x-venice-model-name"),
         content_violation=violation,
         blurred=blurred,
-        enhanced_prompt=unquote(enhanced) if enhanced else None,
+        enhanced_prompt=enhanced_prompt,
         deprecation=_deprecation(response),
     )
 

@@ -1,11 +1,12 @@
 """Background removal command for Venice CLI."""
 
 import click
+from pydantic import ValidationError
 
 from llm_venice.client import VeniceClient
 from llm_venice.errors import VeniceError
 from llm_venice.cli.errors import handle_cli_error
-from llm_venice.cli.images import ImageSource, output_target, save_image
+from llm_venice.cli.images import ImageSource, output_target, save_image, validation_usage_error
 
 
 def create_background_remove_command():
@@ -38,6 +39,8 @@ def create_background_remove_command():
                 result = client.remove_image_background(image, anon_user_id=anon_user_id)
             target = output_target(image, "nobg", result, output_path)
             saved_path = save_image(result, target, overwrite=overwrite)
+        except ValidationError as exc:
+            raise validation_usage_error(exc) from exc
         except (VeniceError, ValueError, OSError) as e:
             handle_cli_error(e)
         click.echo(f"Image saved to {saved_path}")

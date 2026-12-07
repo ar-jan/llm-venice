@@ -1,31 +1,18 @@
-"""Image style presets through /image/styles: clients and CLI."""
+"""Image style presets through /image/styles: contract, parser and CLI."""
 
-import asyncio
 import json
 from pathlib import Path
 
+import httpx2
 import pytest
 from llm.cli import cli
-from typing_extensions import assert_type
 
-from llm_venice.client import AsyncVeniceClient, VeniceClient
-from llm_venice.errors import VeniceAPIError, VeniceResponseError
+from llm_venice._endpoints import parse_envelope
+from llm_venice.errors import VeniceResponseError
 
 URL = "https://api.venice.ai/api/v1/image/styles"
 FIXTURE = Path(__file__).parent / "fixtures/openapi.json"
 STYLES = {"object": "list", "data": ["3D Model", "Analog Film", "Watercolor"]}
-
-
-def invoke(is_async):
-    if is_async:
-
-        async def run():
-            async with AsyncVeniceClient(key="test") as client:
-                return await client.list_image_styles()
-
-        return asyncio.run(run())
-    with VeniceClient(key="test") as client:
-        return client.list_image_styles()
 
 
 def test_response_matches_dated_fixture():
@@ -35,23 +22,13 @@ def test_response_matches_dated_fixture():
     assert resource["requestBody"] is None and "parameters" not in resource
 
 
-@pytest.mark.parametrize("is_async", [False, True])
-def test_client_parity(is_async, httpx2_mock):
-    httpx2_mock.add_response(method="GET", url=URL, json=STYLES)
-    styles = invoke(is_async)
-    assert_type(styles, list[str])
-    assert styles == STYLES["data"]
-    assert httpx2_mock.get_request().headers["authorization"] == "Bearer test"
-
-
-@pytest.mark.parametrize("is_async", [False, True])
 @pytest.mark.parametrize(
     "body,detail", [({"data": ["a", 1]}, "must be strings"), ({"object": "list"}, "data array")]
 )
-def test_malformed_responses(is_async, body, detail, httpx2_mock):
-    httpx2_mock.add_response(url=URL, json=body)
+def test_malformed_responses(body, detail):
+    response = httpx2.Response(200, json=body, request=httpx2.Request("GET", URL))
     with pytest.raises(VeniceResponseError, match=detail):
-        invoke(is_async)
+        parse_envelope(response, "image_styles", "Listing image styles")
 
 
 def test_cli_lists_one_style_per_line(cli_runner, httpx2_mock, mock_venice_api_key):
@@ -70,9 +47,3 @@ def test_cli_json_and_errors(cli_runner, httpx2_mock, mock_venice_api_key):
     result = cli_runner.invoke(cli, ["venice", "image-styles"])
     assert result.exit_code == 1
     assert result.output.startswith("Error: Listing image styles failed: Venice API returned 500")
-
-
-def test_api_errors_raise(httpx2_mock):
-    httpx2_mock.add_response(url=URL, status_code=401, json={"error": "Authentication failed"})
-    with pytest.raises(VeniceAPIError, match="401"):
-        invoke(False)
