@@ -450,6 +450,22 @@ def test_cli_checks_options_before_editing(
     assert not httpx2_mock.get_requests()
 
 
+def test_cli_cleans_catalog_choices_in_errors(cli_runner, photo, hermetic_venice_catalog):
+    hermetic_venice_catalog(
+        [
+            {
+                "id": "m",
+                "type": "inpaint",
+                "model_spec": {"constraints": {"resolutions": ["1K\x1b[2J\n2K"]}},
+            }
+        ]
+    )
+    result = edit_cli(cli_runner, photo, "p", "-m", "m", "--resolution", "4K")
+    assert result.exit_code == 2
+    assert "--resolution for m must be one of: 1K[2J 2K" in result.output
+    assert "\x1b" not in result.output
+
+
 def test_cli_checks_the_prompt_length_and_skips_unknown_models(
     cli_runner, httpx2_mock, mock_venice_api_key, photo, hermetic_venice_catalog
 ):

@@ -50,7 +50,9 @@ def _check_edit_request(
         value = options.get(name)
         choices = constraints.get(key)
         if value is not None and isinstance(choices, list) and choices and value not in choices:
-            allowed = ", ".join(str(choice) for choice in cast(list[Any], choices))
+            allowed = ", ".join(
+                clean_text(str(choice), single_line=True) for choice in cast(list[Any], choices)
+            )
             problems.append(f"--{name.replace('_', '-')} for {model} must be one of: {allowed}")
     if (
         options.get("transparent_background")
