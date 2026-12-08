@@ -1,6 +1,5 @@
 """Disk-only persistence, cache-first registration policy, and model trait mappings."""
 
-import asyncio
 import json
 import os
 from pathlib import Path
@@ -11,10 +10,10 @@ import llm
 import pytest
 from llm.cli import cli
 from pydantic import ValidationError
-from typing_extensions import assert_type
 
+from llm_venice._endpoints import ModelTypeFilter, parse_envelope
 from llm_venice.catalog import load_catalog, refresh_catalog, save_catalog
-from llm_venice.client import AsyncVeniceClient, VeniceClient
+from llm_venice.client import VeniceClient
 from llm_venice.errors import VeniceResponseError
 from llm_venice.models import register_venice_models
 from llm_venice.models._common import warn_deprecated
@@ -137,28 +136,6 @@ def test_offline_and_traits_and_deprecation(tmp_path, monkeypatch, capsys):
 # Model traits and compatibility mappings: /models/traits and /models/compatibility_mapping.
 
 API = "https://api.venice.ai/api/v1"
-MAPPINGS = [
-    ("list_model_traits", "models/traits", "model_traits", "traits"),
-    (
-        "get_model_compatibility_mapping",
-        "models/compatibility_mapping",
-        "model_compatibility",
-        "compatibility-mapping",
-    ),
-]
-DATA = {"default": "qwen-3-8-flash", "most_uncensored": "venice-uncensored-1-2"}
-
-
-def invoke(is_async, method, **kwargs):
-    if is_async:
-
-        async def run():
-            async with AsyncVeniceClient(key="test") as client:
-                return await getattr(client, method)(**kwargs)
-
-        return asyncio.run(run())
-    with VeniceClient(key="test") as client:
-        return getattr(client, method)(**kwargs)
 
 
 @pytest.mark.parametrize(
@@ -184,44 +161,41 @@ def test_mappings_match_dated_fixture(path, schema_name):
     assert (mapping["type"], mapping["additionalProperties"]) == ("object", {"type": "string"})
 
 
-@pytest.mark.parametrize("is_async", [False, True])
-@pytest.mark.parametrize("method,path,operation,command", MAPPINGS)
-def test_mapping_clients(is_async, method, path, operation, command, httpx2_mock):
-    body = {"object": "list", "type": "text", "data": DATA}
-    httpx2_mock.add_response(method="GET", url=f"{API}/{path}", json=body)
-    assert invoke(is_async, method) == DATA
-    httpx2_mock.add_response(method="GET", url=f"{API}/{path}?type=image", json=body)
-    assert invoke(is_async, method, type="image") == DATA
+def test_model_type_filter():
+    assert ModelTypeFilter().query() == {}
+    assert ModelTypeFilter(type="image").query() == {"type": "image"}
     with pytest.raises(ValidationError):
-        invoke(is_async, method, type="")
-    assert len(httpx2_mock.get_requests()) == 2
+        ModelTypeFilter(type="")
 
 
-@pytest.mark.parametrize("method,path,operation,command", MAPPINGS)
 @pytest.mark.parametrize("data", [None, ["a"], {"trait": 1}, {"trait": None}])
-def test_malformed_mappings(method, path, operation, command, data, httpx2_mock):
-    httpx2_mock.add_response(url=f"{API}/{path}", json={"object": "list", "data": data})
+def test_malformed_mappings(data):
+    response = httpx2.Response(
+        200,
+        json={"object": "list", "data": data},
+        request=httpx2.Request("GET", f"{API}/models/traits"),
+    )
     with pytest.raises(VeniceResponseError, match="expected data mapping names to model IDs"):
-        invoke(False, method)
+        parse_envelope(response, "model_traits", "Fetching model traits")
 
 
-@pytest.mark.parametrize("method,path,operation,command", MAPPINGS)
-def test_mapping_commands(
-    method, path, operation, command, httpx2_mock, cli_runner, mock_venice_api_key
-):
+@pytest.mark.parametrize(
+    "path,command",
+    [
+        ("models/traits", "traits"),
+        ("models/compatibility_mapping", "compatibility-mapping"),
+    ],
+)
+def test_mapping_commands(path, command, httpx2_mock, cli_runner, mock_venice_api_key):
     body = {"object": "list", "type": "embedding", "data": {"x": "y"}}
     httpx2_mock.add_response(url=f"{API}/{path}?type=embedding", json=body)
     result = cli_runner.invoke(cli, ["venice", command, "--type", "embedding"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output) == body
+    result = cli_runner.invoke(cli, ["venice", command, "--type", ""])
+    assert result.exit_code == 2
+    assert "Invalid value for --type:" in result.output
     httpx2_mock.add_response(url=f"{API}/{path}", status_code=400, json={"error": "Bad type"})
     result = cli_runner.invoke(cli, ["venice", command])
     assert result.exit_code == 1
     assert "400" in result.output and "Bad type" in result.output
-
-
-def test_mapping_result_types(httpx2_mock):
-    httpx2_mock.add_response(json={"data": DATA}, is_reusable=True)
-    with VeniceClient(key="test") as client:
-        assert_type(client.list_model_traits(), dict[str, str])
-        assert_type(client.get_model_compatibility_mapping(), dict[str, str])

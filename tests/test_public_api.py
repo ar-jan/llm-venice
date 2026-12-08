@@ -130,20 +130,30 @@ from typing_extensions import assert_type
 from llm_venice import (
     VeniceClient, AsyncVeniceClient, ImageParams, SpeechParams,
     ImageResult, ImageEditResult, GeneratedImage, SpeechResult, SpeechStream, AsyncSpeechStream,
+    UsageHistoryCsv,
     load_catalog, refresh_catalog, VeniceError, VeniceAPIError, MissingKeyError,
     VeniceWebSearch, VeniceXSearch, venice_augment_search, venice_augment_search_exa,
 )
-from llm_venice.types import ModelInfo, Character, ApiKey, CreatedApiKey, RateLimits, RateLimitLogEntry
+from llm_venice.types import (
+    ModelInfo, Character, ApiKey, CreatedApiKey, RateLimits, RateLimitLogEntry,
+    BillingBalance, UsageAnalytics, UsageHistoryPage,
+)
 from llm_venice.types import AugmentSearchResponse, AugmentSearchResult
 from llm_venice.catalog import save_catalog, catalog_path
 
 def use(client: VeniceClient) -> None:
     assert_type(client.list_models(), list[ModelInfo])
+    assert_type(client.list_model_traits(type="image"), dict[str, str])
+    assert_type(client.get_model_compatibility_mapping(), dict[str, str])
     assert_type(client.list_models()[0]["id"], str)
     assert_type(client.list_models()[0].get("created"), int | None)
     assert_type(client.list_characters(adult=False), list[Character])
     assert_type(client.list_api_keys(), list[ApiKey])
     assert_type(client.create_api_key(key_type="ADMIN"), CreatedApiKey)
+    assert_type(client.get_billing_balance(), BillingBalance)
+    assert_type(client.list_usage_history(), UsageHistoryPage)
+    assert_type(client.export_usage_history(), UsageHistoryCsv)
+    assert_type(client.get_usage_analytics(), UsageAnalytics)
     assert_type(client.get_rate_limits(), RateLimits)
     assert_type(client.get_rate_limits_log(), list[RateLimitLogEntry])
     assert_type(client.augment_search("query", limit=5, provider="exa"), AugmentSearchResponse)
@@ -172,6 +182,12 @@ def use(client: VeniceClient) -> None:
 
 async def use_async(client: AsyncVeniceClient) -> None:
     assert_type(await client.list_models(), list[ModelInfo])
+    assert_type(await client.list_model_traits(), dict[str, str])
+    assert_type(await client.get_model_compatibility_mapping(), dict[str, str])
+    assert_type(await client.get_billing_balance(), BillingBalance)
+    assert_type(await client.list_usage_history(), UsageHistoryPage)
+    assert_type(await client.export_usage_history(), UsageHistoryCsv)
+    assert_type(await client.get_usage_analytics(), UsageAnalytics)
     assert_type(await client.list_image_styles(), list[str])
     assert_type(await client.generate_image("model", "hello"), ImageResult)
     assert_type(await client.remove_image_background(b"image"), GeneratedImage)

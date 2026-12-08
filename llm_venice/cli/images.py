@@ -1,6 +1,5 @@
-"""Helpers shared by the image CLI commands: inputs, validation errors and output."""
+"""Helpers shared by the image CLI commands: inputs and output."""
 
-from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -48,21 +47,3 @@ def output_target(source: str | Path, suffix: str, image: GeneratedImage, output
 def save_image(image: GeneratedImage, target: Path, *, overwrite: bool) -> Path:
     """Publish atomically; without overwrite, a taken name gets a timestamp instead."""
     return write_chunks([image.data], target, overwrite=overwrite, publish=publish_media_file).path
-
-
-def validation_usage_error(
-    exc: ValidationError, flags: Mapping[str, str] | None = None
-) -> click.UsageError:
-    """Convert Pydantic validation errors into Click usage errors for CLI flags."""
-    mapping = flags or {}
-    messages = []
-    for error in exc.errors():
-        detail = str(error.get("ctx", {}).get("error") or error["msg"])
-        if not error["loc"]:
-            # A check across options, such as a transparent background in JPEG.
-            messages.append(detail)
-            continue
-        field = str(error["loc"][0])
-        flag = mapping.get(field, f"--{field.replace('_', '-')}")
-        messages.append(f"Invalid value for {flag}: {detail}")
-    return click.UsageError("\n".join(messages))

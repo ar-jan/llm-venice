@@ -3,10 +3,11 @@
 import json
 
 import click
+from pydantic import ValidationError
 
 from llm_venice.client import VeniceClient
 from llm_venice.errors import VeniceError
-from llm_venice.cli.errors import handle_cli_error
+from llm_venice.cli.errors import handle_cli_error, usage_error
 
 _TYPE_HELP = "Model type, such as text, image or embedding (Venice's default: text)"
 
@@ -15,6 +16,8 @@ def _show(operation: str, model_type: str | None) -> None:
     try:
         with VeniceClient() as client:
             response = client._json_operation(operation, type=model_type)
+    except ValidationError as exc:
+        raise usage_error(exc) from exc
     except (VeniceError, ValueError, OSError) as e:
         handle_cli_error(e)
     click.echo(json.dumps(response, indent=2))

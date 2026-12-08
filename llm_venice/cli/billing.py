@@ -22,7 +22,6 @@ MAX_USAGE_PAGES = 1000
 _FLAGS = {
     "start_timestamp": "--start",
     "end_timestamp": "--end",
-    "page_size": "--page-size",
     "start_date": "--start-date",
     "end_date": "--end-date",
     "lookback": "--lookback",
@@ -40,7 +39,7 @@ def _walk(fetch, first: dict[str, Any], *, all_pages: bool):
     Stops with a warning when a cursor repeats or after MAX_USAGE_PAGES pages.
     """
     query = first
-    seen: set[str] = set()
+    seen: set[str] = {first["cursor"]} if first.get("cursor") else set()
     for _ in range(MAX_USAGE_PAGES):
         page, cursor = fetch(**query)
         yield page

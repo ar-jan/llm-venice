@@ -90,6 +90,12 @@ def _utc(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+def _aware(value: datetime | None, name: str) -> datetime | None:
+    if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+        raise ValueError(f"{name} must be timezone-aware")
+    return value
+
+
 class _KeySettings(BaseModel):
     """Settings shared by key creation and update; None leaves a field out."""
 
@@ -105,10 +111,8 @@ class _KeySettings(BaseModel):
 
     @field_validator("expires_at")
     @classmethod
-    def _aware(cls, value: datetime | None) -> datetime | None:
-        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
-            raise ValueError("expires_at must be timezone-aware")
-        return value
+    def _check_expires_at(cls, value: datetime | None) -> datetime | None:
+        return _aware(value, "expires_at")
 
     def _limits(self, names: set[str]) -> dict[str, float | None]:
         return {
@@ -366,12 +370,15 @@ def _string_map(obj: dict[str, Any], action: str) -> None:
 
 USAGE_HISTORY_ACTION = "Retrieving usage history"
 _CURSOR = r"^[A-Za-z0-9_-]+$"
+_CURSOR_MAX_LENGTH = 512
 
 
-def _aware(value: datetime | None, name: str) -> datetime | None:
-    if value is not None and (value.tzinfo is None or value.utcoffset() is None):
-        raise ValueError(f"{name} must be timezone-aware")
-    return value
+def _valid_cursor(cursor: Any) -> bool:
+    return (
+        isinstance(cursor, str)
+        and len(cursor) <= _CURSOR_MAX_LENGTH
+        and re.fullmatch(_CURSOR, cursor) is not None
+    )
 
 
 class UsageHistoryQuery(BaseModel):
@@ -382,7 +389,7 @@ class UsageHistoryQuery(BaseModel):
     start_timestamp: datetime | None = None
     end_timestamp: datetime | None = None
     page_size: int | None = Field(default=None, ge=10, le=1000, strict=True)
-    cursor: str | None = Field(default=None, max_length=512, pattern=_CURSOR)
+    cursor: str | None = Field(default=None, max_length=_CURSOR_MAX_LENGTH, pattern=_CURSOR)
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -417,7 +424,7 @@ def parse_usage_csv(response: httpx2.Response) -> UsageHistoryCsv:
     if _media_type(response.headers.get("content-type")) == "application/json":
         raise VeniceResponseError(USAGE_HISTORY_ACTION, "expected CSV but received JSON")
     cursor = _header_text(response, "x-next-cursor")
-    if cursor is not None and not re.fullmatch(_CURSOR, cursor):
+    if cursor is not None and not _valid_cursor(cursor):
         raise VeniceResponseError(USAGE_HISTORY_ACTION, "invalid x-next-cursor header")
     return UsageHistoryCsv(response.text, cursor)
 
@@ -1029,7 +1036,7 @@ def parse_envelope(response: httpx2.Response, name: str, action: str) -> dict[st
         resource(obj, BillingBalance, action)
     elif name == "usage_history":
         cursor: Any = obj.get("nextCursor", ...)
-        if cursor is not None and not isinstance(cursor, str):
+        if cursor is not None and not _valid_cursor(cursor):
             raise VeniceResponseError(action, "invalid UsageHistoryPage: nextCursor")
         for item in list_data(obj, action):
             resource(item, UsageEntry, action)

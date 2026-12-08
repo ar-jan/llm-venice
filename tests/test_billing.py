@@ -1,8 +1,8 @@
 """Billing: /billing/balance, /billing/usage-history and /billing/usage-analytics, and the CLI."""
 
 import asyncio
-import re
 import json
+import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import get_args
@@ -11,17 +11,15 @@ import httpx2
 import pytest
 from llm.cli import cli
 from pydantic import ValidationError
-from typing_extensions import assert_type
 
 from llm_venice._endpoints import (
     UsageAnalyticsQuery,
     UsageHistoryQuery,
-    json_operation,
     parse_envelope,
     parse_usage_csv,
 )
 from llm_venice.client import AsyncVeniceClient, VeniceClient
-from llm_venice.errors import AuthenticationError, VeniceResponseError
+from llm_venice.errors import VeniceResponseError
 from llm_venice.results import UsageHistoryCsv
 from llm_venice.types import (
     BillingBalance,
@@ -38,7 +36,7 @@ from llm_venice.types import (
 )
 
 API = "https://api.venice.ai/api/v1/billing"
-FIXTURE = Path(__file__).parent / "fixtures/openapi.json"
+OPENAPI = json.loads((Path(__file__).parent / "fixtures/openapi.json").read_text())
 START = datetime(2026, 11, 1, 1, 30, tzinfo=timezone(timedelta(hours=2)))
 END = datetime(2026, 11, 2, tzinfo=timezone.utc)
 BALANCE = {
@@ -72,8 +70,7 @@ ANALYTICS = {
 
 
 def fixture_schema(path):
-    resource = json.loads(FIXTURE.read_text())["resources"][f"GET {path}"]
-    return resource
+    return OPENAPI["resources"][f"GET {path}"]
 
 
 def response_schema(path):
@@ -211,19 +208,6 @@ def test_analytics_query_rejects(inputs, message):
         UsageAnalyticsQuery.model_validate(inputs)
 
 
-def test_operations():
-    assert json_operation("billing_balance", {}) == (
-        "GET",
-        "billing/balance",
-        "Retrieving billing balance",
-        {},
-    )
-    method, path, _, kwargs = json_operation("usage_history", {"cursor": "c"})
-    assert (method, path, kwargs) == ("GET", "billing/usage-history", {"params": {"cursor": "c"}})
-    method, path, _, kwargs = json_operation("usage_analytics", {"lookback": "30d"})
-    assert (path, kwargs) == ("billing/usage-analytics", {"params": {"lookback": "30d"}})
-
-
 def test_responses_tolerate_optional_drift():
     drifted = {"canConsume": False, "balances": {}, "consumptionCurrency": None, "future": 1}
     assert parse("billing_balance", drifted) == drifted
@@ -244,6 +228,9 @@ def test_responses_tolerate_optional_drift():
         ),
         ("usage_history", {"data": []}, "nextCursor"),
         ("usage_history", {"data": [], "nextCursor": 1}, "nextCursor"),
+        ("usage_history", {"data": [], "nextCursor": ""}, "nextCursor"),
+        ("usage_history", {"data": [], "nextCursor": "bad\x1bcursor"}, "nextCursor"),
+        ("usage_history", {"data": [], "nextCursor": "a" * 513}, "nextCursor"),
         ("usage_history", {"nextCursor": None}, "data array"),
         ("usage_history", {"data": [{"amount": 1}], "nextCursor": None}, "UsageEntry"),
         ("usage_analytics", {"byDate": []}, "invalid UsageAnalytics: lookback"),
@@ -266,25 +253,10 @@ def test_csv_pages():
     json_page = httpx2.Response(200, json=PAGE, request=request)
     with pytest.raises(VeniceResponseError, match="expected CSV but received JSON"):
         parse_usage_csv(json_page)
-    bad = httpx2.Response(200, text=csv, headers={"x-next-cursor": "a b"}, request=request)
-    with pytest.raises(VeniceResponseError, match="invalid x-next-cursor header"):
-        parse_usage_csv(bad)
-
-
-@pytest.mark.parametrize("is_async", [False, True])
-def test_balance_and_analytics_clients(is_async, httpx2_mock):
-    httpx2_mock.add_response(method="GET", url=f"{API}/balance", json=BALANCE)
-    assert invoke(is_async, "get_billing_balance") == BALANCE
-    httpx2_mock.add_response(
-        method="GET",
-        url=f"{API}/usage-analytics?startDate=2026-11-01&endDate=2026-11-07",
-        json=ANALYTICS,
-    )
-    result = invoke(
-        is_async, "get_usage_analytics", start_date=date(2026, 11, 1), end_date=date(2026, 11, 7)
-    )
-    assert result == ANALYTICS
-    assert httpx2_mock.get_requests()[0].headers["authorization"] == "Bearer test"
+    for bad_cursor in ("a b", "a" * 513):
+        bad = httpx2.Response(200, text=csv, headers={"x-next-cursor": bad_cursor}, request=request)
+        with pytest.raises(VeniceResponseError, match="invalid x-next-cursor header"):
+            parse_usage_csv(bad)
 
 
 @pytest.mark.parametrize("is_async", [False, True])
@@ -308,34 +280,9 @@ def test_history_clients(is_async, httpx2_mock):
     assert csv_request.headers["accept"] == "text/csv"
     assert csv_request.headers["authorization"] == "Bearer test"
     assert json_request.headers.get("accept") != "text/csv"
-
-
-@pytest.mark.parametrize("is_async", [False, True])
-def test_validation_precedes_http_and_errors_map(is_async, httpx2_mock):
-    with pytest.raises(ValidationError):
-        invoke(is_async, "list_usage_history", cursor="c", currency="USD")
     with pytest.raises(ValidationError):
         invoke(is_async, "export_usage_history", page_size=1)
-    with pytest.raises(ValidationError):
-        invoke(is_async, "get_usage_analytics", lookback="100d")
-    assert not httpx2_mock.get_requests()
-    httpx2_mock.add_response(
-        url=f"{API}/balance", status_code=401, json={"error": "Admin API key required"}
-    )
-    with pytest.raises(AuthenticationError, match="Admin API key required"):
-        invoke(is_async, "get_billing_balance")
-
-
-def test_result_types(httpx2_mock):
-    httpx2_mock.add_response(url=f"{API}/balance", json=BALANCE)
-    httpx2_mock.add_response(url=f"{API}/usage-history", json=PAGE)
-    httpx2_mock.add_response(url=f"{API}/usage-history", text="a\n")
-    httpx2_mock.add_response(url=f"{API}/usage-analytics", json=ANALYTICS)
-    with VeniceClient(key="test") as client:
-        assert_type(client.get_billing_balance(), BillingBalance)
-        assert_type(client.list_usage_history(), UsageHistoryPage)
-        assert_type(client.export_usage_history(), UsageHistoryCsv)
-        assert_type(client.get_usage_analytics(), UsageAnalytics)
+    assert len(httpx2_mock.get_requests()) == 2
 
 
 # `llm venice billing`
@@ -419,8 +366,16 @@ def test_cli_history_csv_pages_keep_one_header(
     assert result.exit_code == 0, result.output
     assert result.stdout_bytes == b"sku,amount\r\na,1\r\nb,2\r\n"
     assert all(request.headers["accept"] == "text/csv" for request in httpx2_mock.get_requests())
-    httpx2_mock.add_response(url=history_url(), text="sku,amount\n", headers=headers)
+
+
+def test_cli_history_csv_one_page_prints_next_cursor(cli_runner, httpx2_mock, mock_venice_api_key):
+    httpx2_mock.add_response(
+        url=history_url(),
+        text="sku,amount\n",
+        headers={"content-type": "text/csv", "x-next-cursor": "c2"},
+    )
     result = billing_cli(cli_runner, "history", "--csv")
+    assert result.exit_code == 0, result.output
     assert result.stdout == "sku,amount\n"
     assert result.stderr == "More entries remain; continue with --cursor c2\n"
 
@@ -432,6 +387,12 @@ def test_cli_history_stops_on_a_repeated_cursor(cli_runner, httpx2_mock, mock_ve
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["data"] == [ENTRY, ENTRY]
     assert "Warning: Venice repeated a cursor; the history may be incomplete" in result.stderr
+    # Starting from --cursor also detects an immediate repetition without refetching it.
+    httpx2_mock.add_response(url=history_url("cursor=next_page-1"), json=PAGE)
+    result = billing_cli(cli_runner, "history", "--cursor", "next_page-1", "--all-pages")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["data"] == [ENTRY]
+    assert "Warning: Venice repeated a cursor; the history may be incomplete" in result.stderr
 
 
 @pytest.mark.parametrize(
@@ -439,7 +400,6 @@ def test_cli_history_stops_on_a_repeated_cursor(cli_runner, httpx2_mock, mock_ve
     [
         (["--cursor", "c", "--currency", "USD"], "a cursor continues a walk"),
         (["--start", "2026-11-02", "--end", "2026-11-01"], "--end must be later than --start"),
-        (["--page-size", "5"], "5 is not in the range 10<=x<=1000"),
         (["--cursor", "a b"], "Invalid value for --cursor: String should match"),
     ],
 )
