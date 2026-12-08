@@ -1,13 +1,17 @@
-"""Disk-only persistence and bounded, cache-first registration policy."""
+"""Disk-only persistence, cache-first registration policy, and model trait mappings."""
 
 import json
 import os
+from pathlib import Path
 from unittest.mock import patch
 
 import httpx2
 import llm
 import pytest
+from llm.cli import cli
+from pydantic import ValidationError
 
+from llm_venice._endpoints import ModelTypeFilter, parse_envelope
 from llm_venice.catalog import load_catalog, refresh_catalog, save_catalog
 from llm_venice.client import VeniceClient
 from llm_venice.errors import VeniceResponseError
@@ -127,3 +131,71 @@ def test_offline_and_traits_and_deprecation(tmp_path, monkeypatch, capsys):
     warn_deprecated(models[0])
     warn_deprecated(models[1])
     assert capsys.readouterr().err == "Warning: venice/old is deprecated; use venice/new instead\n"
+
+
+# Model traits and compatibility mappings: /models/traits and /models/compatibility_mapping.
+
+API = "https://api.venice.ai/api/v1"
+
+
+@pytest.mark.parametrize(
+    "path,schema_name",
+    [
+        ("/models/traits", "ModelTraitSchema"),
+        ("/models/compatibility_mapping", "ModelCompatibilitySchema"),
+    ],
+)
+def test_mappings_match_dated_fixture(path, schema_name):
+    fixture = json.loads((Path(__file__).parent / "fixtures/openapi.json").read_text())
+    resource = fixture["resources"][f"GET {path}"]
+    (parameter,) = resource["parameters"]
+    assert (parameter["name"], parameter["in"], parameter["schema"]["default"]) == (
+        "type",
+        "query",
+        "text",
+    )
+    assert {"text", "image", "embedding", "inpaint"} <= set(parameter["schema"]["enum"])
+    schema = resource["response"]["content"]["application/json"]["schema"]
+    assert schema["properties"]["data"] == {"$ref": f"#/components/schemas/{schema_name}"}
+    mapping = fixture["schemas"][schema_name]
+    assert (mapping["type"], mapping["additionalProperties"]) == ("object", {"type": "string"})
+
+
+def test_model_type_filter():
+    assert ModelTypeFilter().query() == {}
+    assert ModelTypeFilter(type="image").query() == {"type": "image"}
+    with pytest.raises(ValidationError):
+        ModelTypeFilter(type="")
+
+
+@pytest.mark.parametrize("data", [None, ["a"], {"trait": 1}, {"trait": None}])
+def test_malformed_mappings(data):
+    response = httpx2.Response(
+        200,
+        json={"object": "list", "data": data},
+        request=httpx2.Request("GET", f"{API}/models/traits"),
+    )
+    with pytest.raises(VeniceResponseError, match="expected data mapping names to model IDs"):
+        parse_envelope(response, "model_traits", "Fetching model traits")
+
+
+@pytest.mark.parametrize(
+    "path,command",
+    [
+        ("models/traits", "traits"),
+        ("models/compatibility_mapping", "compatibility-mapping"),
+    ],
+)
+def test_mapping_commands(path, command, httpx2_mock, cli_runner, mock_venice_api_key):
+    body = {"object": "list", "type": "embedding", "data": {"x": "y"}}
+    httpx2_mock.add_response(url=f"{API}/{path}?type=embedding", json=body)
+    result = cli_runner.invoke(cli, ["venice", command, "--type", "embedding"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == body
+    result = cli_runner.invoke(cli, ["venice", command, "--type", ""])
+    assert result.exit_code == 2
+    assert "Invalid value for --type:" in result.output
+    httpx2_mock.add_response(url=f"{API}/{path}", status_code=400, json={"error": "Bad type"})
+    result = cli_runner.invoke(cli, ["venice", command])
+    assert result.exit_code == 1
+    assert "400" in result.output and "Bad type" in result.output

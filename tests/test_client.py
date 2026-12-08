@@ -124,6 +124,52 @@ def invoke(is_async, method, *args, key="test", **kwargs):
             {"object": "list", "data": ["Anime", "Watercolor"]},
             ["Anime", "Watercolor"],
         ),
+        (
+            "list_model_traits",
+            (),
+            {"type": "image"},
+            "/models/traits?type=image",
+            {"object": "list", "type": "image", "data": {"default": "qwen-image-3"}},
+            {"default": "qwen-image-3"},
+        ),
+        (
+            "get_model_compatibility_mapping",
+            (),
+            {},
+            "/models/compatibility_mapping",
+            {"object": "list", "type": "text", "data": {"gpt-4o": "qwen-3-8-flash"}},
+            {"gpt-4o": "qwen-3-8-flash"},
+        ),
+        (
+            "get_billing_balance",
+            (),
+            {},
+            "/billing/balance",
+            {"canConsume": True, "balances": {"diem": 9.5, "usd": None}},
+            {"canConsume": True, "balances": {"diem": 9.5, "usd": None}},
+        ),
+        (
+            "list_usage_history",
+            (),
+            {"cursor": "next_page-1"},
+            "/billing/usage-history?cursor=next_page-1",
+            {
+                "data": [{"amount": 0.02, "currency": "USD", "timestamp": "2026-11-24T13:40:00Z"}],
+                "nextCursor": None,
+            },
+            {
+                "data": [{"amount": 0.02, "currency": "USD", "timestamp": "2026-11-24T13:40:00Z"}],
+                "nextCursor": None,
+            },
+        ),
+        (
+            "get_usage_analytics",
+            (),
+            {"lookback": "30d"},
+            "/billing/usage-analytics?lookback=30d",
+            {"lookback": "30d", "byDate": []},
+            {"lookback": "30d", "byDate": []},
+        ),
     ],
 )
 def test_json_parity(is_async, method, args, kwargs, path, payload, expected, httpx2_mock):

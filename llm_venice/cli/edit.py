@@ -11,8 +11,8 @@ from llm_venice.client import VeniceClient
 from llm_venice.errors import VeniceError
 from llm_venice.models._common import normalize_model_id
 from llm_venice.results import ImageEditResult
-from llm_venice.cli.errors import handle_cli_error
-from llm_venice.cli.images import ImageSource, output_target, save_image, validation_usage_error
+from llm_venice.cli.errors import handle_cli_error, usage_error
+from llm_venice.cli.images import ImageSource, output_target, save_image
 from llm_venice.cli.notices import emit_cli_notices
 from llm_venice.cli.output import clean_text
 from llm_venice.types import ImageOutputFormat, ImageQuality
@@ -159,7 +159,11 @@ def _save(
 ):
     model = normalize_model_id(model) if model else None
     _check_edit_request(model, prompt, options, images=images)
-    flags = {"prompt": prompt_flag, "output_format": "--format"}
+    flags = {
+        "prompt": prompt_flag,
+        "output_format": "--format",
+        "transparent_background": "--transparent-background",
+    }
     try:
         with VeniceClient() as client:
             result = client_call(client, model)
@@ -171,7 +175,7 @@ def _save(
         target = output_target(source, "edited", result.image, output_path)
         saved_path = save_image(result.image, target, overwrite=overwrite)
     except ValidationError as exc:
-        raise validation_usage_error(exc, flags) from exc
+        raise usage_error(exc, flags) from exc
     except (VeniceError, ValueError, OSError) as e:
         handle_cli_error(e)
     if result.enhanced_prompt:

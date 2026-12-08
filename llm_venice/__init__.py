@@ -12,6 +12,7 @@ from .results import (
     SpeechResult,
     SpeechStream,
     AsyncSpeechStream,
+    UsageHistoryCsv,
 )
 from .errors import (
     VeniceError,
@@ -78,6 +79,7 @@ __all__ = [
     "SpeechResult",
     "SpeechStream",
     "AsyncSpeechStream",
+    "UsageHistoryCsv",
     "VeniceError",
     "VeniceAPIError",
     "ContentViolationError",
