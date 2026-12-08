@@ -6,6 +6,7 @@ from .client import VeniceClient, AsyncVeniceClient
 from .params import ImageParams, SpeechParams
 from .results import (
     GeneratedImage,
+    ImageEditResult,
     ImageResult,
     ModelDeprecation,
     SpeechResult,
@@ -72,6 +73,7 @@ __all__ = [
     "SpeechParams",
     "GeneratedImage",
     "ImageResult",
+    "ImageEditResult",
     "ModelDeprecation",
     "SpeechResult",
     "SpeechStream",

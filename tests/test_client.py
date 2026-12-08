@@ -116,6 +116,14 @@ def invoke(is_async, method, *args, key="test", **kwargs):
             {"data": {"id": "k", "description": "new"}, "success": True},
             {"id": "k", "description": "new"},
         ),
+        (
+            "list_image_styles",
+            (),
+            {},
+            "/image/styles",
+            {"object": "list", "data": ["Anime", "Watercolor"]},
+            ["Anime", "Watercolor"],
+        ),
     ],
 )
 def test_json_parity(is_async, method, args, kwargs, path, payload, expected, httpx2_mock):
