@@ -86,8 +86,12 @@ IpAllowlistEntry = Annotated[str, Field(max_length=64), AfterValidator(_ip_or_su
 KeyLimit = Annotated[float, Field(ge=0, le=9_999_999_999)]
 
 
-def _utc(value: datetime) -> str:
-    return value.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+def _utc(value: datetime, *, preserve_microseconds: bool = False) -> str:
+    utc = value.astimezone(timezone.utc)
+    timespec = (
+        "microseconds" if preserve_microseconds and utc.microsecond % 1000 else "milliseconds"
+    )
+    return utc.isoformat(timespec=timespec).replace("+00:00", "Z")
 
 
 def _aware(value: datetime | None, name: str) -> datetime | None:
@@ -411,9 +415,9 @@ class UsageHistoryQuery(BaseModel):
         if self.currency is not None:
             query["currency"] = self.currency
         if self.start_timestamp is not None:
-            query["startTimestamp"] = _utc(self.start_timestamp)
+            query["startTimestamp"] = _utc(self.start_timestamp, preserve_microseconds=True)
         if self.end_timestamp is not None:
-            query["endTimestamp"] = _utc(self.end_timestamp)
+            query["endTimestamp"] = _utc(self.end_timestamp, preserve_microseconds=True)
         if self.page_size is not None:
             query["pageSize"] = str(self.page_size)
         return query

@@ -152,6 +152,17 @@ def test_history_query_matches_dated_fixture():
             UsageHistoryQuery(cursor=value)
     for name in ("startTimestamp", "endTimestamp"):
         assert len(first[name]) <= parameters[name]["maxLength"]
+    # Sub-millisecond boundaries keep full precision so close windows stay distinct.
+    narrow = UsageHistoryQuery(
+        start_timestamp=datetime(2026, 11, 1, 0, 0, 0, 100, tzinfo=timezone.utc),
+        end_timestamp=datetime(2026, 11, 1, 0, 0, 0, 200, tzinfo=timezone.utc),
+    ).query()
+    assert narrow == {
+        "startTimestamp": "2026-11-01T00:00:00.000100Z",
+        "endTimestamp": "2026-11-01T00:00:00.000200Z",
+    }
+    for name in ("startTimestamp", "endTimestamp"):
+        assert len(narrow[name]) <= parameters[name]["maxLength"]
 
 
 @pytest.mark.parametrize(
@@ -393,6 +404,28 @@ def test_cli_history_stops_on_a_repeated_cursor(cli_runner, httpx2_mock, mock_ve
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["data"] == [ENTRY]
     assert "Warning: Venice repeated a cursor; the history may be incomplete" in result.stderr
+
+
+def test_cli_history_csv_page_limit_reports_cursor(
+    cli_runner, httpx2_mock, mock_venice_api_key, monkeypatch
+):
+    from llm_venice.cli import billing as billing_cli_mod
+
+    monkeypatch.setattr(billing_cli_mod, "MAX_USAGE_PAGES", 2)
+    httpx2_mock.add_response(
+        url=history_url(),
+        text="sku,amount\na,1\n",
+        headers={"content-type": "text/csv", "x-next-cursor": "c2"},
+    )
+    httpx2_mock.add_response(
+        url=history_url("cursor=c2"),
+        text="sku,amount\nb,2\n",
+        headers={"content-type": "text/csv", "x-next-cursor": "c3"},
+    )
+    result = billing_cli(cli_runner, "history", "--csv", "--all-pages")
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "sku,amount\na,1\nb,2\n"
+    assert result.stderr == "Warning: stopped after 2 pages; continue with --cursor c3\n"
 
 
 @pytest.mark.parametrize(

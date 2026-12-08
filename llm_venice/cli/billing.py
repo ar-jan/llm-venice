@@ -40,6 +40,7 @@ def _walk(fetch, first: dict[str, Any], *, all_pages: bool):
     """
     query = first
     seen: set[str] = {first["cursor"]} if first.get("cursor") else set()
+    cursor: str | None = None
     for _ in range(MAX_USAGE_PAGES):
         page, cursor = fetch(**query)
         yield page
@@ -55,7 +56,12 @@ def _walk(fetch, first: dict[str, Any], *, all_pages: bool):
         seen.add(cursor)
         query = {"cursor": cursor}
     emit_cli_notices(
-        [VeniceNotice("warning", f"stopped after {MAX_USAGE_PAGES} pages; more entries remain")]
+        [
+            VeniceNotice(
+                "warning",
+                f"stopped after {MAX_USAGE_PAGES} pages; continue with --cursor {cursor}",
+            )
+        ]
     )
 
 
