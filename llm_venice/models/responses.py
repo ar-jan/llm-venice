@@ -139,12 +139,15 @@ def _venice_kwargs(
             )
         venice_parameters.update(tool.venice_parameters())
     searching = venice_parameters.get("enable_web_search") in ("on", "auto")
-    if (
-        searching
-        or venice_parameters.get("enable_web_citations")
-        or venice_parameters.get("include_search_results_in_stream")
-    ) and not model.supports_web_search:
+    citations = venice_parameters.get("enable_web_citations")
+    stream_results = venice_parameters.get("include_search_results_in_stream")
+    if (searching or citations or stream_results) and not model.supports_web_search:
         raise llm.ModelError(f"Model {model.model_id} does not support web search")
+    if (citations or stream_results) and not searching:
+        raise llm.ModelError(
+            "enable_web_search must be set to 'on' or 'auto' when using web citations or "
+            "including search results in stream"
+        )
     if venice_parameters:
         extra_body["venice_parameters"] = {
             **extra_body.get("venice_parameters", {}),
@@ -312,13 +315,22 @@ class _VeniceResponsesMixin:
     def _build_responses_input(self, prompt, image_detail=None):
         from llm.parts import AttachmentPart
 
-        # llm falls back to input_image for unknown media. Check the full history
-        # before llm reads or encodes attachments for the Responses request.
+        # llm falls back to input_image for unknown media, and Venice's compat
+        # lane rejects input_file (PDFs work only on the native OpenAI lane).
+        # Check the full history before llm reads or encodes attachments.
+        compat = getattr(prompt.options, "responses_api", None) == "compat"
         for message in prompt.messages:
             for part in message.parts:
                 if isinstance(part, AttachmentPart) and part.attachment:
                     mime = part.attachment.resolve_type() or ""
-                    if mime != "application/pdf" and not mime.startswith("image/"):
+                    if mime == "application/pdf":
+                        if compat:
+                            raise llm.ModelError(
+                                "The Venice Responses compat lane does not support "
+                                "'application/pdf' attachments; use responses_api='native' "
+                                "(OpenAI models) or Chat Completions without responses_api"
+                            )
+                    elif not mime.startswith("image/"):
                         raise llm.ModelError(
                             f"The Venice Responses API does not support {mime!r} attachments; "
                             "use Chat Completions without responses_api"

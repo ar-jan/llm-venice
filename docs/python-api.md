@@ -238,6 +238,7 @@ print(response.response_json["venice_headers"])  # {'x-venice-responses-lane': '
 - `response_json["venice_headers"]` records `x-venice-responses-lane` (the lane that served the request) and, when Venice sends it, `x-venice-responses-compat-reason`.
 - `anon_user_id`, `fallbacks`, `prompt_cache_retention` and the Venice parameters (`character_slug`, `include_venice_system_prompt`, `enable_web_search`, `enable_web_scraping`, `enable_web_citations`, `include_search_results_in_stream`, and the `VeniceWebSearch` tool) are sent as Venice's Responses fields.
 - Chat options without a `/responses` equivalent (`seed`, `stop`, `logit_bias`, `frequency_penalty`, `presence_penalty`, `min_p`, `top_k`, `repetition_penalty`, `stop_token_ids`, `prompt_cache_key`, `verbosity`, `enable_x_search`, `strip_thinking_response` and `disable_thinking`) raise `llm.ModelError` before any request, as does an E2EE model, which Venice does not serve here.
+- Audio and video attachments require Chat Completions; PDF attachments work on the native lane (OpenAI models) and raise `llm.ModelError` before any request when `responses_api="compat"` is set.
 
 ## Media values and saving files
 
