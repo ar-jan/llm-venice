@@ -4,6 +4,22 @@
 
 ### New features
 
+- Chat option `responses_api` (`auto`, `native` or `compat`, sent as
+  `x-venice-responses-mode`) sends a prompt to Venice's `/responses` endpoint instead of
+  Chat Completions, for example
+  `llm -m venice/openai-gpt-6-luna -o responses_api native`, through the new
+  `VeniceResponses` and `AsyncVeniceResponses` models built on `llm`'s Responses
+  support. Chat Completions stays the default; `anon_user_id`, `fallbacks`,
+  `prompt_cache_retention` and the Venice parameters are forwarded,
+  `x-venice-responses-lane` and `x-venice-responses-compat-reason` are recorded in
+  `response_json["venice_headers"]`, and chat-only options, E2EE models, unsupported
+  attachments (including PDFs on `compat`) and `VeniceXSearch` are refused before any
+  request or attachment download. `--schema` is sent in strict mode with closed objects,
+  as on Chat Completions.
+- The Responses models adapt Venice's compat lane (`response.reasoning.delta` events and
+  plain-string reasoning summaries) into `llm` reasoning that replays on later turns,
+  keep partial output, usage, `status` and `incomplete_details` on `response.incomplete`,
+  and raise `llm.ModelError` on failed responses or stream errors.
 - `llm venice billing` with `balance`, `history` and `analytics` commands. `history`
   takes the first-page filters (`--currency`, `--start`, `--end`, `--page-size`) or a
   `--cursor`, prints the cursor for the next page to stderr, and with `--all-pages`

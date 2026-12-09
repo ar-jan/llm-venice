@@ -130,7 +130,7 @@ from typing_extensions import assert_type
 from llm_venice import (
     VeniceClient, AsyncVeniceClient, ImageParams, SpeechParams,
     ImageResult, ImageEditResult, GeneratedImage, SpeechResult, SpeechStream, AsyncSpeechStream,
-    UsageHistoryCsv,
+    UsageHistoryCsv, VeniceResponses, AsyncVeniceResponses,
     load_catalog, refresh_catalog, VeniceError, VeniceAPIError, MissingKeyError,
     VeniceWebSearch, VeniceXSearch, venice_augment_search, venice_augment_search_exa,
 )
@@ -204,8 +204,28 @@ async def use_async(client: AsyncVeniceClient) -> None:
     async with AsyncVeniceClient(key="key") as owned:
         assert_type(owned, AsyncVeniceClient)
 
-def exported_symbols() -> tuple[type[VeniceError], type[VeniceAPIError], type[MissingKeyError], VeniceWebSearch, VeniceXSearch]:
-    return VeniceError, VeniceAPIError, MissingKeyError, VeniceWebSearch(), VeniceXSearch()
+def exported_symbols() -> tuple[
+    type[VeniceError],
+    type[VeniceAPIError],
+    type[MissingKeyError],
+    VeniceWebSearch,
+    VeniceXSearch,
+    VeniceResponses,
+    AsyncVeniceResponses,
+]:
+    responses = VeniceResponses("model", supports_web_search=True, model_spec={})
+    async_responses = AsyncVeniceResponses("model", supports_web_search=True, model_spec={})
+    assert_type(responses, VeniceResponses)
+    assert_type(async_responses, AsyncVeniceResponses)
+    return (
+        VeniceError,
+        VeniceAPIError,
+        MissingKeyError,
+        VeniceWebSearch(),
+        VeniceXSearch(),
+        responses,
+        async_responses,
+    )
 """)
     result = subprocess.run(
         [pyright, "--pythonpath", sys.executable, "--project", str(work / "pyrightconfig.json")],
