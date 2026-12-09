@@ -315,9 +315,9 @@ def test_chat_only_flags_set_to_false_are_allowed(httpx2_mock, mock_venice_api_k
         strip_thinking_response=False,
         disable_thinking=False,
     )
-    assert not {"enable_x_search", "strip_thinking_response", "disable_thinking"} & set(
-        request_json()
-    )
+    body = request_json()
+    assert "venice_parameters" not in body
+    assert not {"enable_x_search", "strip_thinking_response", "disable_thinking"} & set(body)
 
 
 def test_options_are_refused_before_attachments_are_resolved(httpx2_mock, mock_venice_api_key):
@@ -325,6 +325,14 @@ def test_options_are_refused_before_attachments_are_resolved(httpx2_mock, mock_v
     attachment = llm.Attachment(path="/nonexistent/image.png", type="image/png")
     with pytest.raises(llm.ModelError, match="does not take seed"):
         run(make(vision=True), stream=False, attachments=[attachment], seed=1)
+    map_schema = {"type": "object", "properties": {"counts": {"additionalProperties": {}}}}
+    with pytest.raises(llm.ModelError, match="arbitrary keys"):
+        run(
+            make(vision=True, supports_schema=True),
+            stream=False,
+            attachments=[attachment],
+            schema=map_schema,
+        )
     assert not httpx2_mock.get_requests()
 
 

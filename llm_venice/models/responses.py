@@ -147,6 +147,8 @@ def _check_request(model: Any, prompt: Any) -> None:
         model.Options.model_validate(options.model_dump())
     _check_options(model, options)
     _venice_parameters(model, options, _split_server_side_tools(prompt)[1])
+    if isinstance(prompt.schema, dict):
+        _make_json_schema_strict(copy.deepcopy(prompt.schema))
 
 
 def _strict_schema_format(text: Dict[str, Any]) -> Dict[str, Any]:

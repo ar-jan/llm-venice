@@ -239,7 +239,7 @@ print(response.response_json["venice_headers"])  # {'x-venice-responses-lane': '
 - `anon_user_id`, `fallbacks`, `prompt_cache_retention` and the Venice parameters (`character_slug`, `include_venice_system_prompt`, `enable_web_search`, `enable_web_scraping`, `enable_web_citations`, `include_search_results_in_stream`, and the `VeniceWebSearch` tool) are sent as Venice's Responses fields.
 - Chat options without a `/responses` equivalent (`seed`, `stop`, `logit_bias`, `frequency_penalty`, `presence_penalty`, `min_p`, `top_k`, `repetition_penalty`, `stop_token_ids`, `prompt_cache_key`, `verbosity`, `enable_x_search`, `strip_thinking_response` and `disable_thinking`; a flag among them set to `False` is allowed) raise `llm.ModelError` before any request, as does an E2EE model, which Venice does not serve here.
 - Audio and video attachments require Chat Completions; PDF attachments work on the native lane (OpenAI models) and raise `llm.ModelError` before any request when `responses_api="compat"` is set. With `"auto"` Venice picks the lane, and a PDF it serves on the compat lane fails with Venice's API error.
-- A `schema` is sent in strict mode with every object closed (`additionalProperties: false`), as on Chat Completions; a map with arbitrary keys raises `llm.ModelError`.
+- A `schema` is sent in strict mode with every object closed (`additionalProperties: false`), as on Chat Completions; a map with arbitrary keys raises `llm.ModelError`. On the native lane, OpenAI also requires every property to appear in `required`, so a Pydantic model or JSON Schema with optional fields fails there (use Chat Completions for optional fields).
 
 ## Media values and saving files
 
