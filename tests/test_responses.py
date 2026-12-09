@@ -5,6 +5,7 @@ import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import llm
 import pytest
@@ -270,13 +271,17 @@ def test_structured_output_schema_and_json_object(httpx2_mock, mock_venice_api_k
         "required": ["person"],
     }
     original = json.loads(json.dumps(schema))
+    # Venice requires strict mode with every object closed, as on Chat Completions.
+    strict = json.loads(json.dumps(schema))
+    strict["additionalProperties"] = False
+    strict["properties"]["person"]["additionalProperties"] = False
     add_response(httpx2_mock, stream=False)
     add_response(httpx2_mock, stream=False)
     add_response(httpx2_mock, stream=False)
 
     run(make(supports_schema=True), stream=False, schema=schema)
     assert request_json()["text"] == {
-        "format": {"type": "json_schema", "name": "output", "schema": original, "strict": False}
+        "format": {"type": "json_schema", "name": "output", "schema": strict, "strict": True}
     }
     assert schema == original
 
@@ -286,8 +291,8 @@ def test_structured_output_schema_and_json_object(httpx2_mock, mock_venice_api_k
         responses_api="compat",
         schema=schema,
     )
-    assert request_json()["text"]["format"]["type"] == "json_schema"
-    assert request_json()["text"]["format"]["schema"] == original
+    assert request_json()["text"]["format"]["strict"] is True
+    assert request_json()["text"]["format"]["schema"] == strict
     assert schema == original
 
     run(make(), stream=False, json_object=True)
@@ -295,7 +300,32 @@ def test_structured_output_schema_and_json_object(httpx2_mock, mock_venice_api_k
 
     with pytest.raises(ValueError, match="does not support schemas"):
         run(make(supports_schema=False), stream=False, schema=schema)
+    map_schema = {"type": "object", "properties": {"counts": {"additionalProperties": {}}}}
+    with pytest.raises(llm.ModelError, match=r"arbitrary keys at \$\.properties\.counts"):
+        run(make(supports_schema=True), stream=False, schema=map_schema)
     assert len(httpx2_mock.get_requests()) == 3
+
+
+def test_chat_only_flags_set_to_false_are_allowed(httpx2_mock, mock_venice_api_key, request_json):
+    add_response(httpx2_mock, stream=False)
+    run(
+        make(),
+        stream=False,
+        enable_x_search=False,
+        strip_thinking_response=False,
+        disable_thinking=False,
+    )
+    assert not {"enable_x_search", "strip_thinking_response", "disable_thinking"} & set(
+        request_json()
+    )
+
+
+def test_options_are_refused_before_attachments_are_resolved(httpx2_mock, mock_venice_api_key):
+    # Reading this attachment would raise FileNotFoundError.
+    attachment = llm.Attachment(path="/nonexistent/image.png", type="image/png")
+    with pytest.raises(llm.ModelError, match="does not take seed"):
+        run(make(vision=True), stream=False, attachments=[attachment], seed=1)
+    assert not httpx2_mock.get_requests()
 
 
 def test_x_search_is_refused(httpx2_mock, mock_venice_api_key):
@@ -558,6 +588,31 @@ def test_chat_models_keep_chat_completions_by_default(is_async, httpx2_mock, moc
     text, _ = run(chat_model(is_async), stream=False)
     assert text == "Chat"
     assert str(httpx2_mock.get_request().url) == CHAT_URL
+
+
+def test_async_delegation_closes_the_responses_stream_when_abandoned(monkeypatch):
+    closed = []
+
+    async def execute(self, *args):
+        try:
+            yield "a"
+            yield "b"
+        finally:
+            closed.append(True)
+
+    monkeypatch.setattr(AsyncVeniceResponses, "execute", execute)
+    prompt: Any = SimpleNamespace(options=SimpleNamespace(responses_api="native"))
+    model: Any = chat_model(True)
+
+    async def go():
+        events = model.execute(prompt, True, None)
+        async for _ in events:
+            break
+        await events.aclose()
+        return list(closed)
+
+    # Checked inside the loop: asyncio.run's shutdown would close it anyway.
+    assert asyncio.run(go()) == [True]
 
 
 def test_delegated_x_search_is_refused(httpx2_mock, mock_venice_api_key):

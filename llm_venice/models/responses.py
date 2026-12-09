@@ -25,6 +25,7 @@ from ._common import initialize_model, model_error_boundary, warn_deprecated
 from .chat import (
     VeniceChat,
     VeniceWebSearch,
+    _make_json_schema_strict,
     _openai_client,
     _split_server_side_tools,
     _wire_value,
@@ -88,7 +89,12 @@ class _LlmOptions(llm.Options):
 
 
 def _check_options(model: Any, options: Any) -> None:
-    unsupported = [name for name in _CHAT_ONLY_OPTIONS if getattr(options, name, None) is not None]
+    # A chat-only flag set to False asks for nothing, so it is not refused.
+    unsupported = [
+        name
+        for name in _CHAT_ONLY_OPTIONS
+        if getattr(options, name, None) is not None and getattr(options, name) is not False
+    ]
     if unsupported:
         raise llm.ModelError(
             f"The Venice Responses API does not take {', '.join(unsupported)}; "
@@ -107,25 +113,8 @@ def _check_options(model: Any, options: Any) -> None:
         )
 
 
-def _venice_kwargs(
-    model: Any, options: Any, server_side_tools: List[Any], kwargs: Dict[str, Any]
-) -> Dict[str, Any]:
-    """Add Venice's request fields and mode header to llm's Responses kwargs."""
-    reasoning: Dict[str, Any] = dict(kwargs.pop("reasoning", None) or {})
-    if options.reasoning is not None:
-        reasoning.update(options.reasoning)
-    # As in Chat Completions, reasoning_effort takes precedence over reasoning.effort.
-    if options.reasoning_effort is not None:
-        reasoning["effort"] = options.reasoning_effort
-    if reasoning:
-        kwargs["reasoning"] = reasoning
-
-    extra_body: Dict[str, Any] = copy.deepcopy(options.extra_body or {})
-    for name in _TOP_LEVEL_OPTIONS:
-        value = getattr(options, name, None)
-        if value is not None:
-            extra_body[name] = _wire_value(name, value)
-
+def _venice_parameters(model: Any, options: Any, server_side_tools: List[Any]) -> Dict[str, Any]:
+    """The venice_parameters the options and server-side tools ask for, checked."""
     venice_parameters = {
         name: getattr(options, name)
         for name in _VENICE_PARAMETERS
@@ -148,6 +137,56 @@ def _venice_kwargs(
             "enable_web_search must be set to 'on' or 'auto' when using web citations or "
             "including search results in stream"
         )
+    return venice_parameters
+
+
+def _check_request(model: Any, prompt: Any) -> None:
+    """Refuse a prompt /responses cannot serve, before llm reads any attachment."""
+    options = prompt.options
+    with model_error_boundary():
+        model.Options.model_validate(options.model_dump())
+    _check_options(model, options)
+    _venice_parameters(model, options, _split_server_side_tools(prompt)[1])
+
+
+def _strict_schema_format(text: Dict[str, Any]) -> Dict[str, Any]:
+    """Send --schema in strict mode with closed objects, as Chat Completions does.
+
+    llm sends ``strict: False`` and the schema as given; Venice requires strict
+    mode. The schema is copied so the caller's prompt.schema is never mutated.
+    """
+    text_format = text.get("format")
+    if not isinstance(text_format, dict) or text_format.get("type") != "json_schema":
+        return text
+    text_format = {**text_format, "strict": True}
+    if isinstance(text_format.get("schema"), dict):
+        text_format["schema"] = _make_json_schema_strict(copy.deepcopy(text_format["schema"]))
+    return {**text, "format": text_format}
+
+
+def _venice_kwargs(
+    model: Any, options: Any, server_side_tools: List[Any], kwargs: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Add Venice's request fields and mode header to llm's Responses kwargs."""
+    if isinstance(kwargs.get("text"), dict):
+        kwargs["text"] = _strict_schema_format(kwargs["text"])
+
+    reasoning: Dict[str, Any] = dict(kwargs.pop("reasoning", None) or {})
+    if options.reasoning is not None:
+        reasoning.update(options.reasoning)
+    # As in Chat Completions, reasoning_effort takes precedence over reasoning.effort.
+    if options.reasoning_effort is not None:
+        reasoning["effort"] = options.reasoning_effort
+    if reasoning:
+        kwargs["reasoning"] = reasoning
+
+    extra_body: Dict[str, Any] = copy.deepcopy(options.extra_body or {})
+    for name in _TOP_LEVEL_OPTIONS:
+        value = getattr(options, name, None)
+        if value is not None:
+            extra_body[name] = _wire_value(name, value)
+
+    venice_parameters = _venice_parameters(model, options, server_side_tools)
     if venice_parameters:
         extra_body["venice_parameters"] = {
             **extra_body.get("venice_parameters", {}),
@@ -327,9 +366,14 @@ class _VeniceResponsesMixin:
     def _build_responses_input(self, prompt, image_detail=None):
         from llm.parts import AttachmentPart
 
+        # llm builds the input first, so refuse unservable requests before any
+        # attachment is read, downloaded or encoded.
+        _check_request(self, prompt)
         # llm falls back to input_image for unknown media, and Venice's compat
         # lane rejects input_file (PDFs work only on the native OpenAI lane).
-        # Check the full history before llm reads or encodes attachments.
+        # Check the full history before llm reads or encodes attachments. Only an
+        # explicit compat mode refuses a PDF here: with auto, or no mode, Venice
+        # picks the lane, and a PDF it serves on compat fails with an API error.
         compat = getattr(prompt.options, "responses_api", None) == "compat"
         for message in prompt.messages:
             for part in message.parts:
@@ -352,12 +396,9 @@ class _VeniceResponsesMixin:
     def _finalize_responses_kwargs(
         self, prompt: Any, stream: bool, instructions: Optional[str] = None
     ) -> Dict[str, Any]:
-        model: Any = self
         warn_deprecated(self)
         options = prompt.options
-        with model_error_boundary():
-            model.Options.model_validate(options.model_dump())
-        _check_options(self, options)
+        # _build_responses_input, which llm runs first, has checked the request.
         plain, server_side_tools = _split_server_side_tools(prompt)
         plain = copy.copy(plain)
         plain.options = _LlmOptions.model_validate(

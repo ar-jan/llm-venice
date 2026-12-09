@@ -237,8 +237,9 @@ print(response.response_json["venice_headers"])  # {'x-venice-responses-lane': '
 - A response cut short (`max_output_tokens` or `content_filter`) keeps its partial output and usage, with `status: "incomplete"` and `incomplete_details` in `response_json`. A failed response or stream error raises `llm.ModelError` with Venice's message.
 - `response_json["venice_headers"]` records `x-venice-responses-lane` (the lane that served the request) and, when Venice sends it, `x-venice-responses-compat-reason`.
 - `anon_user_id`, `fallbacks`, `prompt_cache_retention` and the Venice parameters (`character_slug`, `include_venice_system_prompt`, `enable_web_search`, `enable_web_scraping`, `enable_web_citations`, `include_search_results_in_stream`, and the `VeniceWebSearch` tool) are sent as Venice's Responses fields.
-- Chat options without a `/responses` equivalent (`seed`, `stop`, `logit_bias`, `frequency_penalty`, `presence_penalty`, `min_p`, `top_k`, `repetition_penalty`, `stop_token_ids`, `prompt_cache_key`, `verbosity`, `enable_x_search`, `strip_thinking_response` and `disable_thinking`) raise `llm.ModelError` before any request, as does an E2EE model, which Venice does not serve here.
-- Audio and video attachments require Chat Completions; PDF attachments work on the native lane (OpenAI models) and raise `llm.ModelError` before any request when `responses_api="compat"` is set.
+- Chat options without a `/responses` equivalent (`seed`, `stop`, `logit_bias`, `frequency_penalty`, `presence_penalty`, `min_p`, `top_k`, `repetition_penalty`, `stop_token_ids`, `prompt_cache_key`, `verbosity`, `enable_x_search`, `strip_thinking_response` and `disable_thinking`; a flag among them set to `False` is allowed) raise `llm.ModelError` before any request, as does an E2EE model, which Venice does not serve here.
+- Audio and video attachments require Chat Completions; PDF attachments work on the native lane (OpenAI models) and raise `llm.ModelError` before any request when `responses_api="compat"` is set. With `"auto"` Venice picks the lane, and a PDF it serves on the compat lane fails with Venice's API error.
+- A `schema` is sent in strict mode with every object closed (`additionalProperties: false`), as on Chat Completions; a map with arbitrary keys raises `llm.ModelError`.
 
 ## Media values and saving files
 

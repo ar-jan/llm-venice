@@ -14,7 +14,8 @@
   `x-venice-responses-lane` and `x-venice-responses-compat-reason` are recorded in
   `response_json["venice_headers"]`, and chat-only options, E2EE models, unsupported
   attachments (including PDFs on `compat`) and `VeniceXSearch` are refused before any
-  request.
+  request or attachment download. `--schema` is sent in strict mode with closed objects,
+  as on Chat Completions.
 - The Responses models adapt Venice's compat lane (`response.reasoning.delta` events and
   plain-string reasoning summaries) into `llm` reasoning that replays on later turns,
   keep partial output, usage, `status` and `incomplete_details` on `response.incomplete`,

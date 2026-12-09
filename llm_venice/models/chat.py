@@ -840,8 +840,14 @@ class AsyncVeniceChat(CatalogOptionsMixin, AsyncChat):
             from .responses import AsyncVeniceResponses
 
             responses = AsyncVeniceResponses(**_responses_kwargs(self))
-            async for event in responses.execute(prompt, stream, response, conversation, key):
-                yield event
+            delegated: Any = responses.execute(prompt, stream, response, conversation, key)
+            try:
+                # Unlike yield from, async for leaves the inner generator open when
+                # the caller stops early; close it to close its HTTP stream.
+                async for event in delegated:
+                    yield event
+            finally:
+                await delegated.aclose()
             return
         events: Any = super().execute(prompt, stream, response, conversation, key)
         try:
