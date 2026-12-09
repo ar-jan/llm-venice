@@ -292,7 +292,19 @@ class _VeniceResponsesMixin:
     supports_web_search = False
     model_spec: dict
 
-    def _configure(self, supports_web_search: bool, model_spec: Any) -> None:
+    def __init__(
+        self,
+        model_id: str,
+        *args: Any,
+        supports_web_search: bool = False,
+        model_spec: Any = None,
+        **kwargs: Any,
+    ) -> None:
+        capabilities = (model_spec or {}).get("capabilities") or {}
+        if isinstance(capabilities, dict):
+            # llm asks for reasoning summaries and encrypted reasoning only for reasoning models.
+            kwargs.setdefault("reasoning", capabilities.get("supportsReasoning") is True)
+        super().__init__(model_id, *args, **kwargs)  # type: ignore[call-arg]
         model: Any = self
         # llm's Responses.__init__ assigns its OpenAI Options class to the instance.
         vars(self).pop("Options", None)
@@ -355,27 +367,8 @@ class _VeniceResponsesMixin:
         return _venice_kwargs(self, options, server_side_tools, kwargs)
 
 
-def _responses_init_kwargs(model_spec: Any, kwargs: Dict[str, Any]) -> Dict[str, Any]:
-    capabilities = (model_spec or {}).get("capabilities") or {}
-    if isinstance(capabilities, dict):
-        # llm asks for reasoning summaries and encrypted reasoning only for reasoning models.
-        kwargs.setdefault("reasoning", capabilities.get("supportsReasoning") is True)
-    return kwargs
-
-
 class VeniceResponses(_VeniceResponsesMixin, CatalogOptionsMixin, Responses):  # type: ignore[reportIncompatibleMethodOverride]
     """Venice model served by /responses; takes the chat options, minus chat-only ones."""
-
-    def __init__(
-        self,
-        model_id: str,
-        *args: Any,
-        supports_web_search: bool = False,
-        model_spec: Any = None,
-        **kwargs: Any,
-    ) -> None:
-        super().__init__(model_id, *args, **_responses_init_kwargs(model_spec, kwargs))
-        self._configure(supports_web_search, model_spec)
 
     # The chat options, so a chat model can hand its prompt over unchanged.
     Options = VeniceChat.Options  # type: ignore[reportIncompatibleVariableOverride]
@@ -399,17 +392,6 @@ class VeniceResponses(_VeniceResponsesMixin, CatalogOptionsMixin, Responses):  #
 
 class AsyncVeniceResponses(_VeniceResponsesMixin, CatalogOptionsMixin, AsyncResponses):  # type: ignore[reportIncompatibleMethodOverride]
     """Async Venice model served by /responses."""
-
-    def __init__(
-        self,
-        model_id: str,
-        *args: Any,
-        supports_web_search: bool = False,
-        model_spec: Any = None,
-        **kwargs: Any,
-    ) -> None:
-        super().__init__(model_id, *args, **_responses_init_kwargs(model_spec, kwargs))
-        self._configure(supports_web_search, model_spec)
 
     Options = VeniceResponses.Options  # type: ignore[reportIncompatibleVariableOverride]
 

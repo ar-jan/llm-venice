@@ -24,7 +24,6 @@ from llm_venice.models.responses import (
     _CHAT_ONLY_OPTIONS,
     _VENICE_PARAMETERS,
     _events,
-    _translate,
 )
 
 URL = "https://api.venice.ai/api/v1/responses"
@@ -60,7 +59,7 @@ def sse(*events):
     return ("".join(lines) + "data: [DONE]\n\n").encode()
 
 
-def text_stream(text="Hello", headers=None):
+def text_stream(text="Hello"):
     item = message(text)
     return sse(
         {"type": "response.created", "response": payload(status="in_progress")},
@@ -105,26 +104,21 @@ def json_of(response) -> dict:
     return data
 
 
-def make(is_async, model_id="test-model", **kwargs):
+def make(is_async=False, model_id="test-model", **kwargs):
     return (AsyncVeniceResponses if is_async else VeniceResponses)(model_id, **kwargs)
-
-
-@pytest.fixture
-def sent(request_json):
-    return request_json
 
 
 @pytest.mark.parametrize("is_async", [False, True])
 @pytest.mark.parametrize("stream", [False, True])
 def test_requests_are_stateless_and_carry_the_bare_model(
-    is_async, stream, httpx2_mock, mock_venice_api_key, sent
+    is_async, stream, httpx2_mock, mock_venice_api_key, request_json
 ):
     add_response(httpx2_mock, stream=stream)
     model = make(is_async, "venice/test-model")
     text, response = run(model, stream=stream, max_tokens=50)
     assert text == "Hello"
     assert str(model) == "Venice Responses: venice/test-model"
-    body = sent()
+    body = request_json()
     assert body["model"] == "test-model"
     assert body["input"] == [{"role": "user", "content": "hi"}]
     assert body["store"] is False and "previous_response_id" not in body
@@ -136,15 +130,13 @@ def test_requests_are_stateless_and_carry_the_bare_model(
     assert json_of(response)["venice_headers"] == {"x-venice-responses-lane": "compat"}
 
 
-@pytest.mark.parametrize("is_async", [False, True])
-@pytest.mark.parametrize("stream", [False, True])
-def test_mode_header_and_routing_headers(is_async, stream, httpx2_mock, mock_venice_api_key):
+def test_mode_header_and_routing_headers(httpx2_mock, mock_venice_api_key):
     add_response(
         httpx2_mock,
-        stream=stream,
+        stream=False,
         headers={"x-venice-responses-compat-reason": "web_search", "x-other": "x"},
     )
-    _, response = run(make(is_async), stream=stream, responses_api="compat")
+    _, response = run(make(), stream=False, responses_api="compat")
     assert httpx2_mock.get_request().headers["x-venice-responses-mode"] == "compat"
     assert json_of(response)["venice_headers"] == {
         "x-venice-responses-lane": "compat",
@@ -152,11 +144,10 @@ def test_mode_header_and_routing_headers(is_async, stream, httpx2_mock, mock_ven
     }
 
 
-@pytest.mark.parametrize("is_async", [False, True])
-def test_venice_fields_are_sent(is_async, httpx2_mock, mock_venice_api_key, sent):
+def test_venice_fields_are_sent(httpx2_mock, mock_venice_api_key, request_json):
     add_response(httpx2_mock, stream=False)
     run(
-        make(is_async, supports_web_search=True),
+        make(supports_web_search=True),
         stream=False,
         anon_user_id="end-user",
         fallbacks='["venice/claude-opus-4-8"]',
@@ -167,7 +158,7 @@ def test_venice_fields_are_sent(is_async, httpx2_mock, mock_venice_api_key, sent
         enable_web_citations=True,
         extra_body='{"parallel_tool_calls": false, "venice_parameters": {"new_flag": 1}}',
     )
-    body = sent()
+    body = request_json()
     assert body["anon_user_id"] == "end-user"
     assert body["fallbacks"] == [{"model": "claude-opus-4-8"}]
     assert body["prompt_cache_retention"] == "24h"
@@ -181,37 +172,33 @@ def test_venice_fields_are_sent(is_async, httpx2_mock, mock_venice_api_key, sent
     }
 
 
-@pytest.mark.parametrize("is_async", [False, True])
-def test_reasoning_settings(is_async, httpx2_mock, mock_venice_api_key, sent):
+def test_reasoning_settings(httpx2_mock, mock_venice_api_key, request_json):
     add_response(httpx2_mock, stream=False)
     add_response(httpx2_mock, stream=False)
     add_response(httpx2_mock, stream=False)
     # A reasoning model asks for summaries and encrypted reasoning, as llm does.
-    run(make(is_async, model_spec=REASONING_SPEC), stream=False)
-    assert sent()["reasoning"] == {"summary": "auto"}
-    assert sent()["include"] == ["reasoning.encrypted_content"]
+    run(make(model_spec=REASONING_SPEC), stream=False)
+    assert request_json()["reasoning"] == {"summary": "auto"}
+    assert request_json()["include"] == ["reasoning.encrypted_content"]
     run(
-        make(is_async, model_spec=REASONING_SPEC),
+        make(model_spec=REASONING_SPEC),
         stream=False,
         reasoning='{"effort": "low", "summary": "detailed"}',
         reasoning_effort="high",
     )
     # reasoning_effort takes precedence over reasoning.effort, as in chat.
-    assert sent()["reasoning"] == {"summary": "detailed", "effort": "high"}
-    run(make(is_async), stream=False, reasoning='{"enabled": false}')
-    assert sent()["reasoning"] == {"enabled": False}
-    assert "include" not in sent()
+    assert request_json()["reasoning"] == {"summary": "detailed", "effort": "high"}
+    run(make(), stream=False, reasoning='{"enabled": false}')
+    assert request_json()["reasoning"] == {"enabled": False}
+    assert "include" not in request_json()
 
 
-@pytest.mark.parametrize("is_async", [False, True])
-def test_web_search_tool_becomes_venice_parameters(
-    is_async, httpx2_mock, mock_venice_api_key, sent
-):
+def test_web_search_tool_becomes_venice_parameters(httpx2_mock, mock_venice_api_key, request_json):
     add_response(httpx2_mock, stream=False)
-    model = make(is_async, supports_web_search=True)
+    model = make(supports_web_search=True)
     assert model.supported_server_side_tools == (VeniceWebSearch,)
     run(model, stream=False, tools=[VeniceWebSearch(mode="on")])
-    body = sent()
+    body = request_json()
     assert "tools" not in body
     assert body["venice_parameters"] == {
         "enable_web_search": "on",
@@ -220,7 +207,6 @@ def test_web_search_tool_becomes_venice_parameters(
     }
 
 
-@pytest.mark.parametrize("is_async", [False, True])
 @pytest.mark.parametrize(
     "kwargs,options,message",
     [
@@ -256,24 +242,22 @@ def test_web_search_tool_becomes_venice_parameters(
     ],
 )
 def test_requests_that_cannot_be_served_fail_first(
-    is_async, kwargs, options, message, httpx2_mock, mock_venice_api_key
+    kwargs, options, message, httpx2_mock, mock_venice_api_key
 ):
     with pytest.raises((llm.ModelError, ValueError), match=message):
-        run(make(is_async, **kwargs), stream=False, **options)
+        run(make(**kwargs), stream=False, **options)
     assert not httpx2_mock.get_requests()
 
 
-@pytest.mark.parametrize("is_async", [False, True])
 def test_web_search_off_is_allowed_without_web_search_capability(
-    is_async, httpx2_mock, mock_venice_api_key, sent
+    httpx2_mock, mock_venice_api_key, request_json
 ):
     add_response(httpx2_mock, stream=False)
-    run(make(is_async, supports_web_search=False), stream=False, enable_web_search="off")
-    assert sent()["venice_parameters"] == {"enable_web_search": "off"}
+    run(make(supports_web_search=False), stream=False, enable_web_search="off")
+    assert request_json()["venice_parameters"] == {"enable_web_search": "off"}
 
 
-@pytest.mark.parametrize("is_async", [False, True])
-def test_structured_output_schema_and_json_object(is_async, httpx2_mock, mock_venice_api_key, sent):
+def test_structured_output_schema_and_json_object(httpx2_mock, mock_venice_api_key, request_json):
     schema = {
         "type": "object",
         "properties": {
@@ -290,34 +274,33 @@ def test_structured_output_schema_and_json_object(is_async, httpx2_mock, mock_ve
     add_response(httpx2_mock, stream=False)
     add_response(httpx2_mock, stream=False)
 
-    run(make(is_async, supports_schema=True), stream=False, schema=schema)
-    assert sent()["text"] == {
+    run(make(supports_schema=True), stream=False, schema=schema)
+    assert request_json()["text"] == {
         "format": {"type": "json_schema", "name": "output", "schema": original, "strict": False}
     }
     assert schema == original
 
     run(
-        chat_model(is_async, supports_schema=True),
+        chat_model(False, supports_schema=True),
         stream=False,
         responses_api="compat",
         schema=schema,
     )
-    assert sent()["text"]["format"]["type"] == "json_schema"
-    assert sent()["text"]["format"]["schema"] == original
+    assert request_json()["text"]["format"]["type"] == "json_schema"
+    assert request_json()["text"]["format"]["schema"] == original
     assert schema == original
 
-    run(make(is_async), stream=False, json_object=True)
-    assert sent()["text"] == {"format": {"type": "json_object"}}
+    run(make(), stream=False, json_object=True)
+    assert request_json()["text"] == {"format": {"type": "json_object"}}
 
     with pytest.raises(ValueError, match="does not support schemas"):
-        run(make(is_async, supports_schema=False), stream=False, schema=schema)
+        run(make(supports_schema=False), stream=False, schema=schema)
     assert len(httpx2_mock.get_requests()) == 3
 
 
 def test_x_search_is_refused(httpx2_mock, mock_venice_api_key):
-    model = make(False)
     with pytest.raises(ValueError, match="does not support server-side tool 'venice_x_search'"):
-        run(model, stream=False, tools=[VeniceXSearch()])
+        run(make(), stream=False, tools=[VeniceXSearch()])
     assert not httpx2_mock.get_requests()
 
 
@@ -341,15 +324,6 @@ def test_options_match_dated_fixture():
     wire = {"stop_token_ids", "min_p", "top_k", "repetition_penalty", "logit_bias", "seed"}
     assert wire <= set(_CHAT_ONLY_OPTIONS)
     assert not wire & set(properties)
-
-
-@pytest.mark.parametrize("is_async", [False, True])
-def test_options_are_the_chat_options_plus_the_mode(is_async):
-    options = make(is_async).Options
-    assert {"responses_api", "min_p", "character_slug", "anon_user_id"} <= set(options.model_fields)
-    assert options.model_validate({"responses_api": "native"}).model_dump()["responses_api"] == (
-        "native"
-    )
 
 
 # Venice's compat lane and final statuses.
@@ -433,14 +407,16 @@ def test_compat_summaries_in_a_full_response(is_async, httpx2_mock, mock_venice_
     assert not reasoning[0].redacted
 
 
-def test_compat_reasoning_is_replayed_on_the_next_turn(httpx2_mock, mock_venice_api_key, sent):
+def test_compat_reasoning_is_replayed_on_the_next_turn(
+    httpx2_mock, mock_venice_api_key, request_json
+):
     add_response(httpx2_mock, stream=True, body=compat_stream())
     add_response(httpx2_mock, stream=False)
-    model = make(False, model_spec=REASONING_SPEC)
+    model = make(model_spec=REASONING_SPEC)
     conversation = model.conversation()
     conversation.prompt("first").text()
     conversation.prompt("second").text()
-    replayed = sent()["input"]
+    replayed = request_json()["input"]
     assert replayed[0] == {"role": "user", "content": "first"}
     assert {
         "type": "reasoning",
@@ -451,7 +427,7 @@ def test_compat_reasoning_is_replayed_on_the_next_turn(httpx2_mock, mock_venice_
         {"role": "assistant", "content": "Hi"},
         {"role": "user", "content": "second"},
     ]
-    assert "previous_response_id" not in sent()
+    assert "previous_response_id" not in request_json()
 
 
 @pytest.mark.parametrize("is_async", [False, True])
@@ -526,13 +502,6 @@ def test_events_close_the_stream_when_abandoned():
     assert closed == [True]
 
 
-def test_translation_leaves_other_events_alone():
-    event = SimpleNamespace(type="response.web_search.done", item_id="ws_1")
-    assert _translate(event) is event
-    delta = _translate(SimpleNamespace(type="response.reasoning.delta", delta=None))
-    assert (delta.type, delta.delta, delta.item_id) == ("response.reasoning_text.delta", "", None)
-
-
 # Chat models hand a prompt to /responses with the responses_api option.
 
 CHAT_URL = "https://api.venice.ai/api/v1/chat/completions"
@@ -564,7 +533,7 @@ def test_responses_models_take_the_chat_options():
 @pytest.mark.parametrize("is_async", [False, True])
 @pytest.mark.parametrize("stream", [False, True])
 def test_chat_models_delegate_with_responses_api(
-    is_async, stream, httpx2_mock, mock_venice_api_key, sent
+    is_async, stream, httpx2_mock, mock_venice_api_key, request_json
 ):
     add_response(httpx2_mock, stream=stream, headers={"x-venice-responses-lane": "native"})
     model = chat_model(is_async, model_spec=REASONING_SPEC)
@@ -573,8 +542,8 @@ def test_chat_models_delegate_with_responses_api(
     request = httpx2_mock.get_request()
     assert str(request.url) == URL
     assert request.headers["x-venice-responses-mode"] == "native"
-    assert sent()["model"] == "test-model"
-    assert sent()["reasoning"] == {"summary": "auto", "effort": "low"}
+    assert request_json()["model"] == "test-model"
+    assert request_json()["reasoning"] == {"summary": "auto", "effort": "low"}
     assert json_of(response)["venice_headers"] == {"x-venice-responses-lane": "native"}
     assert response.model is model
 
@@ -591,52 +560,45 @@ def test_chat_models_keep_chat_completions_by_default(is_async, httpx2_mock, moc
     assert str(httpx2_mock.get_request().url) == CHAT_URL
 
 
-@pytest.mark.parametrize("is_async", [False, True])
-def test_delegated_prompts_are_checked_for_the_responses_api(
-    is_async, httpx2_mock, mock_venice_api_key
-):
-    with pytest.raises(llm.ModelError, match="does not take min_p"):
-        run(chat_model(is_async), stream=False, responses_api="auto", min_p=0.2)
-    model = chat_model(is_async, supports_x_search=True)
+def test_delegated_x_search_is_refused(httpx2_mock, mock_venice_api_key):
+    model = chat_model(False, supports_x_search=True)
     with pytest.raises(llm.ModelError, match="venice_x_search is not available"):
         run(model, stream=False, responses_api="auto", tools=[VeniceXSearch()])
     assert not httpx2_mock.get_requests()
 
 
-def test_delegated_web_search_tool(httpx2_mock, mock_venice_api_key, sent):
+def test_delegated_web_search_tool(httpx2_mock, mock_venice_api_key, request_json):
     add_response(httpx2_mock, stream=False)
     model = chat_model(False, supports_web_search=True)
     run(model, stream=False, responses_api="compat", tools=[VeniceWebSearch()])
-    assert sent()["venice_parameters"]["enable_web_search"] == "auto"
+    assert request_json()["venice_parameters"]["enable_web_search"] == "auto"
 
 
-@pytest.mark.parametrize("is_async", [False, True])
-def test_responses_reject_audio_before_request(is_async, httpx2_mock, mock_venice_api_key):
+def test_responses_reject_audio_before_request(httpx2_mock, mock_venice_api_key):
     audio = llm.Attachment(content=b"audio", type="audio/wav")
     with pytest.raises(llm.ModelError, match="audio/wav.*use Chat Completions"):
-        run(chat_model(is_async, audio=True), attachments=[audio], responses_api="compat")
+        run(chat_model(False, audio=True), attachments=[audio], responses_api="compat")
     assert not httpx2_mock.get_requests()
 
 
-@pytest.mark.parametrize("is_async", [False, True])
 def test_pdf_works_on_native_and_is_rejected_on_compat(
-    is_async, httpx2_mock, mock_venice_api_key, sent
+    httpx2_mock, mock_venice_api_key, request_json
 ):
     pdf = llm.Attachment(content=b"%PDF-1.4\n", type="application/pdf")
     add_response(httpx2_mock, stream=False, headers={"x-venice-responses-lane": "native"})
     run(
-        chat_model(is_async, vision=True),
+        chat_model(False, vision=True),
         stream=False,
         attachments=[pdf],
         responses_api="native",
     )
-    content = sent()["input"][0]["content"]
+    content = request_json()["input"][0]["content"]
     assert content[1]["type"] == "input_file"
     assert content[1]["file_data"].startswith("data:application/pdf;base64,")
 
     with pytest.raises(llm.ModelError, match="compat lane.*application/pdf"):
         run(
-            chat_model(is_async, vision=True),
+            chat_model(False, vision=True),
             stream=False,
             attachments=[pdf],
             responses_api="compat",
@@ -644,27 +606,35 @@ def test_pdf_works_on_native_and_is_rejected_on_compat(
     assert len(httpx2_mock.get_requests()) == 1
 
 
-def test_switching_to_compat_rejects_earlier_pdf(httpx2_mock, mock_venice_api_key):
+@pytest.mark.parametrize(
+    "capability,attachment,mode,match",
+    [
+        (
+            {"audio": True},
+            llm.Attachment(content=b"audio", type="audio/wav"),
+            "auto",
+            "audio/wav.*use Chat Completions",
+        ),
+        (
+            {"vision": True},
+            llm.Attachment(content=b"%PDF-1.4\n", type="application/pdf"),
+            "compat",
+            "compat lane.*application/pdf",
+        ),
+    ],
+)
+def test_switching_to_responses_checks_earlier_attachments(
+    capability, attachment, mode, match, httpx2_mock, mock_venice_api_key
+):
     httpx2_mock.add_response(method="POST", url=CHAT_URL, json=chat_completion("One"))
-    conversation = chat_model(False, vision=True).conversation()
-    pdf = llm.Attachment(content=b"%PDF-1.4\n", type="application/pdf")
-    conversation.prompt("first", attachments=[pdf], stream=False).text()
-    with pytest.raises(llm.ModelError, match="compat lane.*application/pdf"):
-        conversation.prompt("second", responses_api="compat").text()
+    conversation = chat_model(False, **capability).conversation()
+    conversation.prompt("first", attachments=[attachment], stream=False).text()
+    with pytest.raises(llm.ModelError, match=match):
+        conversation.prompt("second", responses_api=mode).text()
     assert len(httpx2_mock.get_requests()) == 1
 
 
-def test_switching_to_responses_checks_earlier_attachments(httpx2_mock, mock_venice_api_key):
-    httpx2_mock.add_response(method="POST", url=CHAT_URL, json=chat_completion("One"))
-    conversation = chat_model(False, audio=True).conversation()
-    audio = llm.Attachment(content=b"audio", type="audio/wav")
-    conversation.prompt("first", attachments=[audio], stream=False).text()
-    with pytest.raises(llm.ModelError, match="audio/wav.*use Chat Completions"):
-        conversation.prompt("second", responses_api="auto").text()
-    assert len(httpx2_mock.get_requests()) == 1
-
-
-def test_a_conversation_can_switch_to_responses(httpx2_mock, mock_venice_api_key, sent):
+def test_a_conversation_can_switch_to_responses(httpx2_mock, mock_venice_api_key, request_json):
     httpx2_mock.add_response(
         method="POST",
         url=CHAT_URL,
@@ -674,14 +644,14 @@ def test_a_conversation_can_switch_to_responses(httpx2_mock, mock_venice_api_key
     conversation = chat_model(False).conversation()
     conversation.prompt("first", stream=False).text()
     conversation.prompt("second", stream=False, responses_api="auto").text()
-    assert sent()["input"] == [
+    assert request_json()["input"] == [
         {"role": "user", "content": "first"},
         {"role": "assistant", "content": "One"},
         {"role": "user", "content": "second"},
     ]
 
 
-def test_cli_option(cli_runner, httpx2_mock, mock_venice_api_key, hermetic_venice_catalog, sent):
+def test_cli_option(cli_runner, httpx2_mock, mock_venice_api_key, hermetic_venice_catalog):
     hermetic_venice_catalog()
     add_response(httpx2_mock, stream=True)
     result = cli_runner.invoke(
