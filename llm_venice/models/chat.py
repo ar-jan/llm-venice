@@ -834,19 +834,12 @@ def _mark_cache_breakpoints(messages: List[Dict[str, Any]], ttl: str) -> None:
     """
     control = {"type": "ephemeral", "ttl": ttl}
     systems = [entry for entry in messages if entry.get("role") in ("system", "developer")]
-    targets = [entry for entry in (systems[-1:] + messages[-1:])]
-    for entry in {id(entry): entry for entry in targets}.values():
+    for entry in {id(entry): entry for entry in systems[-1:] + messages[-1:]}.values():
         content = entry.get("content")
         if isinstance(content, list) and content:
             content[-1] = {**content[-1], "cache_control": control}
         elif (
-            isinstance(content, str)
-            and content
-            and entry.get("role")
-            not in (
-                "assistant",
-                "tool",
-            )
+            isinstance(content, str) and content and entry.get("role") not in ("assistant", "tool")
         ):
             entry["content"] = [{"type": "text", "text": content, "cache_control": control}]
         else:
@@ -884,7 +877,7 @@ def _check_attachment_limits(model: Any, prompt: Any) -> None:
                 mime = part.attachment.resolve_type() or ""
                 if mime.startswith("image/"):
                     images += 1
-                elif mime in VIDEO_TYPES or mime.startswith("video/"):
+                elif mime.startswith("video/"):
                     videos += 1
     if max_images is not None and images > max_images:
         noun = "image" if max_images == 1 else "images"
