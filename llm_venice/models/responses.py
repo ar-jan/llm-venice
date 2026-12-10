@@ -25,6 +25,7 @@ from ._common import initialize_model, model_error_boundary, warn_deprecated
 from .chat import (
     VeniceChat,
     VeniceWebSearch,
+    _check_attachment_limits,
     _make_json_schema_strict,
     _openai_client,
     _split_server_side_tools,
@@ -51,6 +52,7 @@ _CHAT_ONLY_OPTIONS = (
     "enable_x_search",
     "strip_thinking_response",
     "disable_thinking",
+    "cache_control",
 )
 # Top-level /responses fields that llm's OpenAI SDK call does not take as arguments.
 _TOP_LEVEL_OPTIONS = ("anon_user_id", "fallbacks", "prompt_cache_retention")
@@ -393,6 +395,7 @@ class _VeniceResponsesMixin:
                             f"The Venice Responses API does not support {mime!r} attachments; "
                             "use Chat Completions without responses_api"
                         )
+        _check_attachment_limits(self, prompt)
         return super()._build_responses_input(prompt, image_detail=image_detail)  # type: ignore[misc]
 
     def _finalize_responses_kwargs(
