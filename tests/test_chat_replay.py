@@ -4,6 +4,7 @@ import asyncio
 import json
 
 import llm
+from llm.cli import cli
 import pytest
 from llm.parts import ReasoningPart
 
@@ -207,6 +208,64 @@ def test_responses_without_fields_add_no_parts(httpx2_mock, mock_venice_api_key)
     add_completion(httpx2_mock, completion())
     (response,) = converse(make(False), "first")
     assert not [p for p in response.messages()[0].parts if isinstance(p, ReasoningPart)]
+
+
+def test_cli_continue_replays_saved_message_and_tool_call_signatures(
+    cli_runner, hermetic_venice_model, httpx2_mock, mock_venice_api_key, request_json
+):
+    model_id = hermetic_venice_model({"supportsFunctionCalling": True})
+    add_stream(
+        httpx2_mock,
+        chunk(
+            role="assistant",
+            tool_calls=[
+                {
+                    **tool_call("call_1", "Paris", SIGNATURE),
+                    "index": 0,
+                    "function": {"name": "weather", "arguments": '{"city": "Paris"}'},
+                }
+            ],
+        ),
+    )
+    add_stream(
+        httpx2_mock,
+        chunk(
+            role="assistant",
+            content="Sunny in Paris",
+            thought_signature=SIGNATURE,
+            extra_content=EXTRA,
+            reasoning_details=DETAILS,
+        ),
+    )
+    add_stream(httpx2_mock, chunk(role="assistant", content="Still sunny"))
+
+    first = cli_runner.invoke(
+        cli,
+        [
+            "-m",
+            model_id,
+            "--functions",
+            'def weather(city: str) -> str:\n    return f"Sunny in {city}"',
+            "Weather?",
+        ],
+        input="",
+    )
+    assert first.exit_code == 0, first.output
+
+    continued = cli_runner.invoke(cli, ["-c", "And tomorrow?"], input="")
+    assert continued.exit_code == 0, continued.output
+    assert "Still sunny" in continued.output
+
+    assistants = [m for m in request_json()["messages"] if m["role"] == "assistant"]
+    assert len(assistants) == 2
+    assert assistants[0]["tool_calls"][0]["thought_signature"] == SIGNATURE
+    assert assistants[1] == {
+        "role": "assistant",
+        "content": "Sunny in Paris",
+        "thought_signature": SIGNATURE,
+        "extra_content": EXTRA,
+        "reasoning_details": DETAILS,
+    }
 
 
 # cache_control breakpoints.
