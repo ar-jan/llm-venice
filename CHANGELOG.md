@@ -15,7 +15,10 @@
 - Chat models with `supportsAudioInput` accept AAC, Ogg, FLAC, M4A and AIFF audio as well
   as WAV and MP3, each sent as `input_audio` in its own format (`llm` labelled every
   audio attachment `mp3` or `wav`). Models with `supportsVideoInput` accept MP4, MPEG,
-  MOV and WebM video, sent as `video_url`.
+  MOV and WebM video, sent as `video_url`, with inline video data URLs redacted on
+  `response._prompt_json`. Image and video counts are checked against the catalog's
+  `supportsMultipleImages`, `maxImages` and `maxVideos` limits across the conversation
+  before encoding or sending (also on `/responses`).
 - Chat option `responses_api` (`auto`, `native` or `compat`, sent as
   `x-venice-responses-mode`) sends a prompt to Venice's `/responses` endpoint instead of
   Chat Completions, for example

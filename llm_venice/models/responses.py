@@ -25,6 +25,7 @@ from ._common import initialize_model, model_error_boundary, warn_deprecated
 from .chat import (
     VeniceChat,
     VeniceWebSearch,
+    _check_attachment_limits,
     _make_json_schema_strict,
     _openai_client,
     _split_server_side_tools,
@@ -394,6 +395,7 @@ class _VeniceResponsesMixin:
                             f"The Venice Responses API does not support {mime!r} attachments; "
                             "use Chat Completions without responses_api"
                         )
+        _check_attachment_limits(self, prompt)
         return super()._build_responses_input(prompt, image_detail=image_detail)  # type: ignore[misc]
 
     def _finalize_responses_kwargs(

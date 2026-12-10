@@ -853,10 +853,77 @@ def _mark_cache_breakpoints(messages: List[Dict[str, Any]], ttl: str) -> None:
             entry["cache_control"] = control
 
 
+def _attachment_limits(model_spec: Any) -> tuple[Optional[int], Optional[int]]:
+    """Catalog image and video count limits per request, or None when unspecified."""
+    capabilities = model_spec.get("capabilities") if isinstance(model_spec, dict) else None
+    if not isinstance(capabilities, dict):
+        return None, None
+    max_images: Optional[int]
+    if capabilities.get("supportsMultipleImages") is False:
+        max_images = 1
+    else:
+        raw_images = capabilities.get("maxImages")
+        max_images = raw_images if type(raw_images) is int and raw_images > 0 else None
+    raw_videos = capabilities.get("maxVideos")
+    max_videos = raw_videos if type(raw_videos) is int and raw_videos > 0 else None
+    return max_images, max_videos
+
+
+def _check_attachment_limits(model: Any, prompt: Any) -> None:
+    """Reject requests with more images or videos than the model's catalog allows."""
+    from llm.parts import AttachmentPart
+
+    max_images, max_videos = _attachment_limits(getattr(model, "model_spec", None))
+    if max_images is None and max_videos is None:
+        return
+    images = 0
+    videos = 0
+    for message in prompt.messages:
+        for part in message.parts:
+            if isinstance(part, AttachmentPart) and part.attachment:
+                mime = part.attachment.resolve_type() or ""
+                if mime.startswith("image/"):
+                    images += 1
+                elif mime in VIDEO_TYPES or mime.startswith("video/"):
+                    videos += 1
+    if max_images is not None and images > max_images:
+        noun = "image" if max_images == 1 else "images"
+        raise llm.ModelError(
+            f"{model.model_id} accepts at most {max_images} {noun} per request (got {images})"
+        )
+    if max_videos is not None and videos > max_videos:
+        noun = "video" if max_videos == 1 else "videos"
+        raise llm.ModelError(
+            f"{model.model_id} accepts at most {max_videos} {noun} per request (got {videos})"
+        )
+
+
+def _redact_video_urls(data: Any) -> None:
+    """Redact inline base64 video_url data on prompt_json, matching llm's image_url redaction."""
+    if not isinstance(data, dict):
+        return
+    messages = data.get("messages")
+    if not isinstance(messages, list):
+        return
+    for message in messages:
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            continue
+        for item in content:
+            video = item.get("video_url") if isinstance(item, dict) else None
+            if (
+                isinstance(video, dict)
+                and isinstance(video.get("url"), str)
+                and video["url"].startswith("data:")
+            ):
+                video["url"] = "data:..."
+
+
 class _VeniceMessages:
     """Chat message serialization shared by the sync and async chat models."""
 
     def build_messages(self, prompt, conversation, image_detail=None):
+        _check_attachment_limits(self, prompt)
         messages = super().build_messages(  # type: ignore[misc]
             prompt, conversation, image_detail=image_detail
         )
@@ -982,6 +1049,7 @@ class VeniceChat(_VeniceMessages, CatalogOptionsMixin, Chat):
         if not stream:
             # Non-streaming response_json is the full JSON response already.
             yield from events
+            _redact_video_urls(response._prompt_json)
             yield from _replay_events(self, response, None)
             return
         chunks: List[Any] = []
@@ -995,6 +1063,7 @@ class VeniceChat(_VeniceMessages, CatalogOptionsMixin, Chat):
             yield from events
         finally:
             events.close()
+        _redact_video_urls(response._prompt_json)
         _add_stream_metadata(response, chunks)
         yield from _replay_events(self, response, chunks)
 
@@ -1087,6 +1156,7 @@ class AsyncVeniceChat(_VeniceMessages, CatalogOptionsMixin, AsyncChat):
                 # Non-streaming response_json is the full JSON response already.
                 async for event in events:
                     yield event
+                _redact_video_urls(response._prompt_json)
                 for event in _replay_events(self, response, None):
                     yield event
                 return
@@ -1105,6 +1175,7 @@ class AsyncVeniceChat(_VeniceMessages, CatalogOptionsMixin, AsyncChat):
                 yield event
         finally:
             await events.aclose()
+        _redact_video_urls(response._prompt_json)
         _add_stream_metadata(response, chunks)
         for event in _replay_events(self, response, chunks):
             yield event

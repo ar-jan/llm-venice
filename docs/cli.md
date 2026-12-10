@@ -80,7 +80,8 @@ llm -m venice/qwen-3-8-flash -o responses_api auto "Hello"
 
 - Models with `supportsAudioInput` take audio attachments in WAV, MP3, AAC, Ogg, FLAC, M4A and AIFF, sent as `input_audio` in their own format. Support for formats other than WAV and MP3 varies by model: Gemini models accept them all, while some models answer only WAV and MP3 and fail with `500 Inference processing failed` otherwise.
 - `llm` does not recognise `.m4a` files from their name; give the type with `--at recording.m4a audio/mp4`.
-- Models with `supportsVideoInput` take MP4, MPEG, MOV and WebM video attachments, sent as `video_url`: a file as a base64 data URL, a URL as given (it must be public and must not redirect). Venice takes at most three videos per request.
+- Models with `supportsVideoInput` take MP4, MPEG, MOV and WebM video attachments, sent as `video_url`: a file as a base64 data URL, a URL as given (it must be public and must not redirect).
+- When the cached catalog sets `supportsMultipleImages`, `maxImages` or `maxVideos` for a model, image and video counts are checked across the conversation before encoding or sending a request (also with `-o responses_api`).
 
 ### Response metadata
 

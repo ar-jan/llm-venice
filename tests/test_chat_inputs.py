@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import json
+from typing import Any
 
 import llm
 import pytest
@@ -16,6 +17,7 @@ FLAC = b"fLaC\x00\x00\x00\x22" + b"\x00" * 64
 MP4 = b"\x00\x00\x00\x20ftypisom\x00\x00\x02\x00isomiso2avc1mp41" + b"\x00" * 40
 MPEG_PS = b"\x00\x00\x01\xba\x44\x00\x04\x00\x04\x01" + b"\x00" * 60
 OGG = b"OggS\x00\x02" + b"\x00" * 22 + b"\x01vorbis" + b"\x00" * 40
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
 
 def completion(text="ok"):
@@ -31,20 +33,39 @@ def completion(text="ok"):
     }
 
 
+def stream_body(text="ok"):
+    chunks = [
+        {
+            "id": "x",
+            "object": "chat.completion.chunk",
+            "created": 0,
+            "model": "test-model",
+            "choices": [{"index": 0, "delta": {"role": "assistant", "content": text}}],
+        }
+    ]
+    return ("".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n").encode()
+
+
 def make(is_async, **kwargs):
     return (AsyncVeniceChat if is_async else VeniceChat)("venice/test-model", **kwargs)
 
 
-def run(model, *attachments, **kwargs):
+def execute(model, *attachments, stream=False, **kwargs):
     if isinstance(model, AsyncVeniceChat):
 
         async def go():
-            return await model.prompt(
-                "describe", attachments=list(attachments), stream=False, **kwargs
-            ).text()
+            response = model.prompt(
+                "describe", attachments=list(attachments), stream=stream, **kwargs
+            )
+            return await response.text(), response
 
         return asyncio.run(go())
-    return model.prompt("describe", attachments=list(attachments), stream=False, **kwargs).text()
+    response = model.prompt("describe", attachments=list(attachments), stream=stream, **kwargs)
+    return response.text(), response
+
+
+def run(model, *attachments, **kwargs):
+    return execute(model, *attachments, **kwargs)[0]
 
 
 def sent_content(request_json):
@@ -181,3 +202,159 @@ def test_earlier_turns_are_sent_the_same_way(httpx2_mock, mock_venice_api_key, r
 def test_unsupported_media_is_refused_by_llm(mock_venice_api_key):
     with pytest.raises(ValueError, match="does not support attachments of type 'audio/flac'"):
         run(make(False, video=True), llm.Attachment(content=FLAC))
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("stream", [False, True])
+def test_video_data_urls_are_redacted_in_prompt_json(
+    is_async, stream, httpx2_mock, mock_venice_api_key, request_json
+):
+    if stream:
+        httpx2_mock.add_response(
+            method="POST",
+            url=CHAT_URL,
+            content=stream_body(),
+            headers={"content-type": "text/event-stream"},
+        )
+    else:
+        httpx2_mock.add_response(method="POST", url=CHAT_URL, json=completion())
+    remote_url = "https://example.com/clip.webm"
+    _, response = execute(
+        make(is_async, video=True),
+        llm.Attachment(content=MP4),
+        llm.Attachment(url=remote_url, type="video/webm"),
+        stream=stream,
+        cache_control="5m",
+    )
+    # The wire request carries the real base64 data URL.
+    _, wire_local, wire_remote = sent_content(request_json)
+    assert wire_local["video_url"]["url"] == f"data:video/mp4;base64,{b64(MP4)}"
+    assert wire_remote["video_url"]["url"] == remote_url
+    # Stored prompt_json redacts inline data URLs while keeping remote URLs and cache_control.
+    prompt_json: Any = response._prompt_json
+    assert isinstance(prompt_json, dict)
+    _, logged_local, logged_remote = prompt_json["messages"][-1]["content"]
+    assert logged_local == {"type": "video_url", "video_url": {"url": "data:..."}}
+    assert logged_remote == {
+        "type": "video_url",
+        "video_url": {"url": remote_url},
+        "cache_control": {"type": "ephemeral", "ttl": "5m"},
+    }
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_supports_multiple_images_false_caps_at_one(
+    is_async, httpx2_mock, mock_venice_api_key, monkeypatch
+):
+    spec = {"capabilities": {"supportsVision": True, "supportsMultipleImages": False}}
+    httpx2_mock.add_response(method="POST", url=CHAT_URL, json=completion())
+    run(make(is_async, vision=True, model_spec=spec), llm.Attachment(content=PNG))
+    assert len(httpx2_mock.get_requests()) == 1
+
+    # Refused before base64 encoding or HTTP.
+    a1 = llm.Attachment(content=PNG, type="image/png")
+    a2 = llm.Attachment(content=PNG, type="image/png")
+    monkeypatch.setattr(a1, "base64_content", lambda: pytest.fail("should not encode"))
+    with pytest.raises(llm.ModelError, match=r"at most 1 image per request \(got 2\)"):
+        run(make(is_async, vision=True, model_spec=spec), a1, a2)
+    assert len(httpx2_mock.get_requests()) == 1
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_max_images_and_max_videos_limits(is_async, httpx2_mock, mock_venice_api_key):
+    spec = {
+        "capabilities": {
+            "supportsVision": True,
+            "supportsMultipleImages": True,
+            "maxImages": 2,
+            "supportsVideoInput": True,
+            "maxVideos": 2,
+        }
+    }
+    model = make(is_async, vision=True, audio=True, video=True, model_spec=spec)
+    # Two images + two videos + audio + PDF all fit within the limits.
+    httpx2_mock.add_response(method="POST", url=CHAT_URL, json=completion())
+    run(
+        model,
+        llm.Attachment(content=PNG),
+        llm.Attachment(content=PNG),
+        llm.Attachment(content=MP4),
+        llm.Attachment(content=MP4),
+        llm.Attachment(content=FLAC),
+        llm.Attachment(content=b"%PDF-1.4\n", type="application/pdf"),
+    )
+    assert len(httpx2_mock.get_requests()) == 1
+
+    with pytest.raises(llm.ModelError, match=r"at most 2 images per request \(got 3\)"):
+        run(
+            model,
+            llm.Attachment(content=PNG),
+            llm.Attachment(content=PNG),
+            llm.Attachment(content=PNG),
+        )
+    with pytest.raises(llm.ModelError, match=r"at most 2 videos per request \(got 3\)"):
+        run(
+            model,
+            llm.Attachment(content=MP4),
+            llm.Attachment(content=MP4),
+            llm.Attachment(content=MP4),
+        )
+    assert len(httpx2_mock.get_requests()) == 1
+
+
+def test_attachment_limits_apply_across_conversation_turns(httpx2_mock, mock_venice_api_key):
+    spec = {
+        "capabilities": {
+            "supportsVision": True,
+            "supportsMultipleImages": False,
+            "supportsVideoInput": True,
+            "maxVideos": 1,
+        }
+    }
+    httpx2_mock.add_response(method="POST", url=CHAT_URL, json=completion("first"))
+    images_conv = make(False, vision=True, model_spec=spec).conversation()
+    images_conv.prompt("one", attachments=[llm.Attachment(content=PNG)], stream=False).text()
+    with pytest.raises(llm.ModelError, match=r"at most 1 image per request \(got 2\)"):
+        images_conv.prompt("two", attachments=[llm.Attachment(content=PNG)], stream=False).text()
+
+    httpx2_mock.add_response(method="POST", url=CHAT_URL, json=completion("first"))
+    videos_conv = make(False, video=True, model_spec=spec).conversation()
+    videos_conv.prompt("one", attachments=[llm.Attachment(content=MP4)], stream=False).text()
+    with pytest.raises(llm.ModelError, match=r"at most 1 video per request \(got 2\)"):
+        videos_conv.prompt("two", attachments=[llm.Attachment(content=MP4)], stream=False).text()
+    assert len(httpx2_mock.get_requests()) == 2
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_image_limits_also_apply_on_responses_route(is_async, httpx2_mock, mock_venice_api_key):
+    spec = {"capabilities": {"supportsVision": True, "supportsMultipleImages": False}}
+    with pytest.raises(llm.ModelError, match=r"at most 1 image per request \(got 2\)"):
+        run(
+            make(is_async, vision=True, model_spec=spec),
+            llm.Attachment(content=PNG),
+            llm.Attachment(content=PNG),
+            responses_api="auto",
+        )
+    assert not httpx2_mock.get_requests()
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {},
+        {"capabilities": "invalid"},
+        {"capabilities": {"maxImages": True, "maxVideos": False}},
+        {"capabilities": {"maxImages": 0, "maxVideos": -1}},
+        {"capabilities": {"maxImages": "1", "maxVideos": 1.5}},
+    ],
+)
+def test_missing_or_malformed_attachment_limits_are_ignored(spec, httpx2_mock, mock_venice_api_key):
+    httpx2_mock.add_response(method="POST", url=CHAT_URL, json=completion())
+    run(
+        make(False, vision=True, video=True, model_spec=spec),
+        llm.Attachment(content=PNG),
+        llm.Attachment(content=PNG),
+        llm.Attachment(content=MP4),
+        llm.Attachment(content=MP4),
+    )
+    assert len(httpx2_mock.get_requests()) == 1

@@ -71,6 +71,7 @@ class ModelCapabilities(TypedDict, total=False):
     maxImages: int
     supportsAudioInput: bool
     supportsVideoInput: bool
+    maxVideos: int
     supportsFunctionCalling: bool
     supportsResponseSchema: bool
     supportsLogProbs: bool
