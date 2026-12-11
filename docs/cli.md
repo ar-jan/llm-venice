@@ -93,7 +93,7 @@ Venice adds fields to chat responses that `llm`'s generic handling of streamed c
 
 On later turns of a conversation, including `llm -c` and tool chains, the assistant's `thought_signature`, `extra_content` and `reasoning_details`, and the `thought_signature` of each tool call, are sent back exactly as received, as Venice asks for Gemini thought signatures. They go back only to the model that sent them, so switching models mid-conversation drops them. The other fields are recorded but not sent back.
 
-When Venice serves a prompt with a different model ID than the one requested (such as an auto-remapped deprecated model, an Anthropic refusal fallback, or a dated snapshot ID), it is recorded as `resolved_model` (`venice/<id>`) so `llm logs -m venice/<id>` matches both requested and resolved turns. Repeated Venice response boilerplate (`venice_parameters`, `venice_headers`, and zeroed token-detail blocks) is condensed in `llm`'s log database and restored automatically by `llm logs --json`.
+When Venice serves a prompt with a different model ID than the one requested (such as an auto-remapped deprecated model, an Anthropic refusal fallback, or a dated snapshot ID), it is recorded as `resolved_model` (`venice/<id>`) so `llm logs -m venice/<id>` matches both requested and resolved turns. Repeated Venice response boilerplate (`venice_parameters`, `venice_headers`, and zeroed token-detail blocks) is condensed in `llm`'s log database and restored by `llm logs --json` while `llm-venice` is installed and the logged model ID remains registered in your local catalog (if a later `llm venice refresh` removes a retired model, `llm` reports its `response_json` as unavailable while keeping the logged messages intact).
 
 ### `extra_body`
 

@@ -731,7 +731,10 @@ def _replay_events(model: Any, response: Any, chunks: Optional[List[Any]]) -> Li
     metadata = _replay_metadata(response.response_json, chunks)
     if not metadata:
         return []
-    venice = {"model": model.model_name, **metadata}
+    venice: Dict[str, Any] = {"model": model.model_name, **metadata}
+    resolved = getattr(response, "resolved_model", None)
+    if isinstance(resolved, str) and resolved:
+        venice["resolved_model"] = normalize_model_id(resolved)
     return [StreamEvent(type="reasoning", chunk="", provider_metadata={"venice": venice})]
 
 
@@ -745,8 +748,12 @@ def _add_replay_fields(entry: Dict[str, Any], message: Any, model_name: str) -> 
         if isinstance(part, ReasoningPart)
     ]
     metadata = next((item for item in reversed(recorded) if isinstance(item, dict)), None)
-    # Another model would not know what to do with these fields.
-    if metadata is None or metadata.get("model") != model_name:
+    # Another model would not know what to do with these fields; allow either
+    # the requested alias or the resolved model that actually produced them.
+    if metadata is None:
+        return
+    allowed = {metadata.get("model"), metadata.get("resolved_model")} - {None}
+    if model_name not in allowed:
         return
     entry.update(metadata.get("message") or {})
     signatures = metadata.get("tool_calls") or {}
