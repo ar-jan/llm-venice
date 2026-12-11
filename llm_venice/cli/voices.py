@@ -7,6 +7,7 @@ from typing import Any, cast
 import click
 from pydantic import ValidationError
 
+from llm_venice._endpoints import detect_audio_container
 from llm_venice._notices import VeniceNotice
 from llm_venice.catalog import load_catalog
 from llm_venice.client import VeniceClient
@@ -15,21 +16,6 @@ from llm_venice.models._common import normalize_model_id
 from llm_venice.cli.errors import handle_cli_error, usage_error
 from llm_venice.cli.notices import emit_cli_notices
 from llm_venice.cli.output import clean_text
-
-# Map audio file extensions to the container names catalog voice_cloning.accepted_formats uses.
-_EXT_TO_CONTAINER = {
-    ".mp3": "mp3",
-    ".wav": "wav",
-    ".wave": "wav",
-    ".flac": "flac",
-    ".m4a": "mp4",
-    ".mp4": "mp4",
-    ".aac": "aac",
-    ".ogg": "ogg",
-    ".oga": "ogg",
-    ".opus": "ogg",
-    ".webm": "webm",
-}
 
 
 def _check_voice_clone_catalog(model_id: str, audio_file: Path) -> list[VeniceNotice]:
@@ -72,11 +58,19 @@ def _check_voice_clone_catalog(model_id: str, audio_file: Path) -> list[VeniceNo
                 if isinstance(fmt, str) and fmt
             ]
             ext = audio_file.suffix.lower()
-            container = _EXT_TO_CONTAINER.get(ext, ext.lstrip("."))
+            prefix = b""
+            if not ext:
+                try:
+                    with audio_file.open("rb") as handle:
+                        prefix = handle.read(16)
+                except OSError:
+                    prefix = b""
+            container = detect_audio_container(audio_file.name, prefix)
             if container and accepted and container not in accepted:
+                label = ext or container
                 allowed = ", ".join(clean_text(fmt, single_line=True) for fmt in accepted)
                 raise click.UsageError(
-                    f"{safe_model} does not accept {ext!r} audio samples for voice cloning; "
+                    f"{safe_model} does not accept {label!r} audio samples for voice cloning; "
                     f"accepted formats: {allowed}"
                 )
     elif model_type == "tts":

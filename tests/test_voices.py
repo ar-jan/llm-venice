@@ -174,12 +174,30 @@ def test_cli_voice_clone_checks_catalog_metadata(
     wav = tmp_path / "sample.wav"
     wav.write_bytes(WAV)
 
-    # Disallowed container format fails locally before upload.
+    # Disallowed container format fails locally before upload (both named and extensionless).
     bad_fmt = cli_runner.invoke(cli, ["venice", "voice-clone", str(ogg), "-m", "tts-chatterbox-hd"])
     assert bad_fmt.exit_code == 2
     assert "does not accept '.ogg'" in bad_fmt.output
     assert "mp3, wav, flac, mp4" in bad_fmt.output
+
+    extensionless_ogg = tmp_path / "sample_ogg"
+    extensionless_ogg.write_bytes(OGG)
+    bad_extless = cli_runner.invoke(
+        cli, ["venice", "voice-clone", str(extensionless_ogg), "-m", "tts-chatterbox-hd"]
+    )
+    assert bad_extless.exit_code == 2
+    assert "does not accept 'ogg'" in bad_extless.output
     assert not httpx2_mock.get_requests()
+
+    # Extensionless supported audio passes validation and uploads with sniffed format.
+    extensionless_wav = tmp_path / "sample_wav"
+    extensionless_wav.write_bytes(WAV)
+    httpx2_mock.add_response(url=URL, json=CLONED)
+    ok_extless = cli_runner.invoke(
+        cli, ["venice", "voice-clone", str(extensionless_wav), "-m", "tts-chatterbox-hd"]
+    )
+    assert ok_extless.exit_code == 0, ok_extless.output
+    assert ok_extless.stdout == "vv_voice_abc123\n"
 
     # Limited-access model with voice_cloning=None warns but still sends the request.
     httpx2_mock.add_response(
