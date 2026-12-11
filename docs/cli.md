@@ -284,8 +284,8 @@ llm venice transcribe AUDIO_FILE [-m MODEL] [--language CODE] [--timestamps]
 - Supported formats include WAV, FLAC, M4A, AAC, MP4, MP3, OGG and WebM.
 - `-m/--model` picks an ASR model ID (catalog type `asr`, with or without the `venice/` prefix). When omitted, it uses the first online `asr` model in the cached catalog (falling back to `nvidia/parakeet-tdt-0.6b-v3`). Deprecated or non-`asr` catalog models emit a warning on stderr. ASR models are not registered with `llm`'s model commands.
 - `--language CODE` passes an optional ISO 639-1 language hint (such as `en` or `es`); models without language-hint support ignore it.
-- `--timestamps` requests word, segment, or character timestamps (returned with `--format json`).
-- `--format text` (the default) prints the transcript for shell piping; `--format json` outputs the full JSON response (`text`, `duration`, `timestamps`).
+- `--timestamps` requests word, segment, or character timestamps and selects `--format json` automatically when `--format` is omitted (`--timestamps --format text` is rejected).
+- `--format text` (the default without `--timestamps`) prints the transcript for shell piping; `--format json` outputs the full JSON response (`text`, `duration`, `timestamps`).
 - Each request is billed by audio duration.
 
 ## Image generation and editing

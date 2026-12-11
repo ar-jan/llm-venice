@@ -277,6 +277,24 @@ def test_cli_transcribe_text_default_and_json(
         "language": b"en",
     }
 
+    # --timestamps without --format automatically selects JSON; --format text is rejected.
+    httpx2_mock.add_response(url=URL, json=TRANSCRIPT)
+    ts_only = cli_runner.invoke(cli, ["venice", "transcribe", str(clip), "--timestamps"])
+    assert ts_only.exit_code == 0, ts_only.output
+    assert json.loads(ts_only.stdout) == TRANSCRIPT
+    fields = {name: value[0][2] for name, value in multipart_parts().items() if name != "file"}
+    assert fields == {
+        "model": b"openai/whisper-large-v3",
+        "response_format": b"json",
+        "timestamps": b"true",
+    }
+
+    conflict = cli_runner.invoke(
+        cli, ["venice", "transcribe", str(clip), "--timestamps", "--format", "text"]
+    )
+    assert conflict.exit_code == 2
+    assert "--timestamps requires --format json" in conflict.output
+
 
 def test_cli_transcribe_warns_on_deprecated_and_non_asr_models(
     cli_runner, httpx2_mock, mock_venice_api_key, hermetic_venice_catalog, tmp_path

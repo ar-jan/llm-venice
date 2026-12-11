@@ -89,15 +89,14 @@ def create_transcribe_command():
         "--timestamps",
         is_flag=True,
         default=None,
-        help="Request word/segment timestamps (included in --format json output)",
+        help="Request word/segment timestamps (selects --format json when --format is omitted)",
     )
     @click.option(
         "--format",
         "response_format",
         type=click.Choice(get_args(TranscriptionFormat)),
-        default="text",
-        show_default=True,
-        help="text prints the transcript; json adds duration and timestamps",
+        default=None,
+        help="text prints the transcript (default); json adds duration and timestamps",
     )
     def transcribe(audio_file, model, language, timestamps, response_format):
         """Transcribe an audio file to text with Venice.
@@ -108,8 +107,11 @@ def create_transcribe_command():
         \b
         Example:
           llm venice transcribe meeting.wav
-          llm venice transcribe note.m4a -m openai/whisper-large-v3 --language en --timestamps --format json
+          llm venice transcribe note.m4a -m openai/whisper-large-v3 --language en --timestamps
         """
+        if timestamps and response_format == "text":
+            raise click.UsageError("--timestamps requires --format json")
+        effective_format = response_format or ("json" if timestamps else "text")
         model_id, notices = _resolve_asr_model(model)
         emit_cli_notices(notices)
         flags = {
@@ -122,7 +124,7 @@ def create_transcribe_command():
                 result = client.transcribe_audio(
                     audio_file,
                     model=model_id,
-                    response_format=response_format,
+                    response_format=effective_format,
                     timestamps=timestamps,
                     language=language,
                 )
