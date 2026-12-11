@@ -145,7 +145,7 @@ from llm_venice.types import (
     ModelInfo, Character, CharacterReviewPage, ApiKey, CreatedApiKey,
     RateLimits, RateLimitLogEntry, BillingBalance, UsageAnalytics, UsageHistoryPage,
     AugmentSearchResponse, AugmentSearchResult, AugmentScrapeResponse,
-    AugmentTextParserResponse, EmbeddingResponse,
+    AugmentTextParserResponse, EmbeddingResponse, TranscriptionResponse,
 )
 from llm_venice.catalog import save_catalog, catalog_path
 
@@ -198,6 +198,15 @@ def use(client: VeniceClient) -> None:
     assert_type(result.get("date", ""), str | None)
     assert_type(client.generate_image("model", "hello", ImageParams(image_format="webp")), ImageResult)
     assert_type(client.generate_speech("model", "hello", SpeechParams(voice="custom")), SpeechResult)
+    assert_type(client.transcribe_audio(b"audio"), TranscriptionResponse)
+    assert_type(
+        client.transcribe_audio(b"audio", model="openai/whisper-large-v3", response_format="json", timestamps=True, language="en"),
+        TranscriptionResponse,
+    )
+    assert_type(
+        client.transcribe_audio(b"audio", filename="clip.wav", response_format="text"),
+        str,
+    )
     assert_type(client.upscale_image(b"image"), GeneratedImage)
     assert_type(client.list_image_styles(), list[str])
     assert_type(client.remove_image_background(b"image"), GeneratedImage)
@@ -248,6 +257,12 @@ async def use_async(client: AsyncVeniceClient) -> None:
         ImageEditResult,
     )
     assert_type(await client.generate_speech("model", "hello"), SpeechResult)
+    assert_type(await client.transcribe_audio(b"audio"), TranscriptionResponse)
+    assert_type(
+        await client.transcribe_audio(b"audio", response_format="json", timestamps=True),
+        TranscriptionResponse,
+    )
+    assert_type(await client.transcribe_audio(b"audio", response_format="text"), str)
     assert_type(await client.augment_search("query"), AugmentSearchResponse)
     assert_type(await client.augment_scrape("https://example.com"), AugmentScrapeResponse)
     assert_type(await client.augment_parse_text(b"%PDF-1.4"), AugmentTextParserResponse)

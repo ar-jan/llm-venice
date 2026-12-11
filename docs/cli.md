@@ -9,6 +9,7 @@ Detailed behaviour, flags, and edge cases for `llm-venice` on the command line. 
 - [Search and tools](#search-and-tools)
 - [Embeddings](#embeddings)
 - [Text-to-speech](#text-to-speech)
+- [Audio transcription](#audio-transcription)
 - [Image generation and editing](#image-generation-and-editing)
 - [Characters, API keys and billing](#characters-api-keys-and-billing)
 - [Debugging HTTP requests](#debugging-http-requests)
@@ -264,6 +265,28 @@ The `-o stdout true` option on `llm -m venice/tts-...` was removed in 0.10:
 |---|---|
 | `llm -m venice/tts-kokoro "Hello." -o stdout true -o response_format mp3 > out.mp3` | `llm venice tts "Hello." --format mp3 -o - > out.mp3` |
 | `llm -m venice/tts-kokoro "Hello." -o stdout true -o output_dir . -o output_filename out.mp3` | `llm venice tts "Hello." -o - \| tee out.mp3`, or `-o out.mp3` |
+
+## Audio transcription
+
+Transcribe an audio file through Venice's `/audio/transcriptions` endpoint:
+
+```bash
+llm venice transcribe meeting.wav
+llm venice transcribe note.m4a -m openai/whisper-large-v3 --language en --timestamps --format json
+llm venice transcribe call.mp3 | llm -m venice/qwen-3-8-flash "Summarize this call"
+```
+
+```text
+llm venice transcribe AUDIO_FILE [-m MODEL] [--language CODE] [--timestamps]
+                      [--format text|json]
+```
+
+- Supported formats include WAV, FLAC, M4A, AAC, MP4, MP3, OGG and WebM.
+- `-m/--model` picks an ASR model ID (catalog type `asr`, with or without the `venice/` prefix). When omitted, it uses the first online `asr` model in the cached catalog (falling back to `nvidia/parakeet-tdt-0.6b-v3`). Deprecated or non-`asr` catalog models emit a warning on stderr. ASR models are not registered with `llm`'s model commands.
+- `--language CODE` passes an optional ISO 639-1 language hint (such as `en` or `es`); models without language-hint support ignore it.
+- `--timestamps` requests word, segment, or character timestamps (returned with `--format json`).
+- `--format text` (the default) prints the transcript for shell piping; `--format json` outputs the full JSON response (`text`, `duration`, `timestamps`).
+- Each request is billed by audio duration.
 
 ## Image generation and editing
 

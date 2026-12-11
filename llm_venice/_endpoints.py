@@ -50,6 +50,8 @@ from .types import (
     ImageOutputFormat,
     ImageQuality,
     ModelInfo,
+    TranscriptionFormat,
+    TranscriptionResponse,
 )
 
 
@@ -941,6 +943,97 @@ def parse_speech(response: httpx2.Response, model: str, requested: str | None) -
         content_type,
         media_format(content_type, response.content, requested, image=False),
     )
+
+
+TRANSCRIPTION_ACTION = "Transcribing audio"
+# Venice documents this default on CreateTranscriptionRequestSchema and rejects
+# requests that omit `model`, so send it when the caller leaves model=None.
+DEFAULT_TRANSCRIPTION_MODEL = "nvidia/parakeet-tdt-0.6b-v3"
+
+_AUDIO_UPLOAD_EXTENSIONS = {
+    ".wav": "audio/wav",
+    ".wave": "audio/wav",
+    ".flac": "audio/flac",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".mp4": "audio/mp4",
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".webm": "audio/webm",
+}
+
+
+def _sniff_audio(content: bytes) -> tuple[str, str] | None:
+    """Return ``(extension, mime_type)`` for recognized audio magic bytes."""
+    if content.startswith(b"RIFF") and content[8:12] == b"WAVE":
+        return ".wav", "audio/wav"
+    if content.startswith(b"fLaC"):
+        return ".flac", "audio/flac"
+    if content.startswith(b"OggS"):
+        return ".ogg", "audio/ogg"
+    if content.startswith(b"\x1a\x45\xdf\xa3"):
+        return ".webm", "audio/webm"
+    if len(content) >= 12 and content[4:8] == b"ftyp":
+        return ".m4a", "audio/mp4"
+    # ADTS (AAC) has layer bits 00, which MPEG audio reserves, so check it before MP3.
+    if len(content) > 1 and content[0] == 0xFF and content[1] & 0xF6 == 0xF0:
+        return ".aac", "audio/aac"
+    if content.startswith(b"ID3") or (
+        len(content) > 1 and content[0] == 0xFF and content[1] & 0xE0 == 0xE0 and content[1] & 0x06
+    ):
+        return ".mp3", "audio/mpeg"
+    return None
+
+
+def audio_part(filename: str, content: bytes) -> tuple[str, bytes, str]:
+    """Label an audio upload for multipart endpoints such as transcription and voice cloning."""
+    dot = filename.rfind(".")
+    ext = filename[dot:].lower() if dot > 0 else ""
+    content_type = _AUDIO_UPLOAD_EXTENSIONS.get(ext) or mimetypes.guess_type(filename)[0]
+    if content_type is None:
+        sniffed = _sniff_audio(content)
+        if sniffed is not None:
+            detected_ext, content_type = sniffed
+            if not ext:
+                filename = f"{filename}{detected_ext}"
+        else:
+            content_type = "application/octet-stream"
+    return filename, content, content_type
+
+
+class TranscriptionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Free-form string: ASR model IDs evolve over time.
+    model: str | None = Field(default=None, min_length=1, strict=True)
+    filename: str | None = Field(default=None, min_length=1, strict=True)
+    response_format: TranscriptionFormat = "json"
+    timestamps: bool | None = Field(default=None, strict=True)
+    language: str | None = Field(default=None, min_length=1, strict=True)
+
+    def form_data(self) -> dict[str, str]:
+        """Multipart form fields; unset optional fields stay omitted for Venice defaults."""
+        body: dict[str, Any] = {
+            "model": self.model or DEFAULT_TRANSCRIPTION_MODEL,
+            "response_format": self.response_format,
+        }
+        if self.timestamps is not None:
+            body["timestamps"] = self.timestamps
+        if self.language is not None:
+            body["language"] = self.language
+        return form_fields(body)
+
+
+def parse_transcription(
+    response: httpx2.Response, response_format: TranscriptionFormat
+) -> TranscriptionResponse | str:
+    action = TRANSCRIPTION_ACTION
+    if response_format == "text":
+        if _media_type(response.headers.get("content-type")) == "application/json":
+            raise VeniceResponseError(action, "expected plain text but received JSON")
+        return response.text
+    return resource(json_object(response, action), TranscriptionResponse, action)
 
 
 # The CLI and public methods share these operations; only public methods unwrap data.
