@@ -681,11 +681,31 @@ def test_edit_extra_body_rejects_reserved_fields(cls, reserved):
         cls(prompt="p", extra_body={reserved: "x"})
 
 
+@pytest.mark.parametrize(
+    "bad_extra",
+    [
+        {"x": float("nan")},
+        {"x": float("inf")},
+        {"nested": {"x": float("-inf")}},
+        {"x": object()},
+    ],
+)
+def test_edit_extra_body_rejects_non_json_values(bad_extra):
+    with pytest.raises(ValidationError, match="JSON-compatible"):
+        ImageEditInput(prompt="p", extra_body=bad_extra)
+
+
 @pytest.mark.parametrize("is_async", [False, True])
 def test_edit_image_extra_body_json_and_multipart(
     is_async, httpx2_mock, request_json, multipart_parts
 ):
-    extra = {"seed": 42, "future_flag": True, "nested": {"k": [1, 2]}, "nullable": None}
+    extra = {
+        "seed": 42,
+        "future_flag": True,
+        "nested": {"k": [1, 2]},
+        "pair": (1, 2),
+        "nullable": None,
+    }
     # JSON request (URL image) keeps explicit None and nested values verbatim.
     respond(httpx2_mock, url=EDIT_URL)
     invoke(is_async, "edit_image", IMAGE_URL, "recolor", model="m", extra_body=extra)
@@ -696,6 +716,7 @@ def test_edit_image_extra_body_json_and_multipart(
         "seed": 42,
         "future_flag": True,
         "nested": {"k": [1, 2]},
+        "pair": [1, 2],
         "nullable": None,
     }
     # Multipart request (local bytes) encodes booleans and JSON-encodes containers; omits None.
@@ -709,6 +730,7 @@ def test_edit_image_extra_body_json_and_multipart(
         "seed": b"42",
         "future_flag": b"true",
         "nested": b'{"k": [1, 2]}',
+        "pair": b"[1, 2]",
     }
 
 

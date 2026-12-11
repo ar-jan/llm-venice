@@ -798,12 +798,18 @@ class ImageEditInput(BaseModel):
 
     @model_validator(mode="after")
     def _check_extra_body(self) -> Self:
+        if not self.extra_body:
+            return self
         reserved = _EDIT_RESERVED | set(type(self).model_fields)
-        collisions = reserved.intersection(self.extra_body or {})
+        collisions = reserved.intersection(self.extra_body)
         if collisions:
             raise ValueError(
                 f"extra_body conflicts with reserved fields: {', '.join(sorted(collisions))}"
             )
+        try:
+            json.dumps(self.extra_body, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"extra_body must contain JSON-compatible values: {exc}") from None
         return self
 
     def body(self, model_key: str = "model") -> dict[str, Any]:
@@ -842,7 +848,7 @@ def form_fields(body: dict[str, Any]) -> dict[str, str]:
             continue
         if isinstance(value, bool):
             fields[key] = "true" if value else "false"
-        elif isinstance(value, (dict, list)):
+        elif isinstance(value, (dict, list, tuple)):
             fields[key] = json.dumps(value, allow_nan=False)
         else:
             fields[key] = str(value)
