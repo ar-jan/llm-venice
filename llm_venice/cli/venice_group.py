@@ -18,6 +18,7 @@ from llm_venice.cli.model_extras import (
 from llm_venice.cli.parse import create_parse_command
 from llm_venice.cli.scrape import create_scrape_command
 from llm_venice.cli.search import create_search_command
+from llm_venice.cli.transcribe import create_transcribe_command
 from llm_venice.cli.tts import create_tts_command
 from llm_venice.cli.upscale import create_upscale_command
 
@@ -57,6 +58,7 @@ def create_venice_group():
     venice.add_command(create_scrape_command())
     venice.add_command(create_search_command())
     venice.add_command(create_traits_command())
+    venice.add_command(create_transcribe_command())
     venice.add_command(create_tts_command())
     venice.add_command(create_upscale_command())
 
