@@ -644,13 +644,14 @@ def test_responses_reject_audio_before_request(httpx2_mock, mock_venice_api_key)
     assert not httpx2_mock.get_requests()
 
 
+@pytest.mark.parametrize("vision", [False, True])
 def test_pdf_works_on_native_and_is_rejected_on_compat(
-    httpx2_mock, mock_venice_api_key, request_json
+    vision, httpx2_mock, mock_venice_api_key, request_json
 ):
     pdf = llm.Attachment(content=b"%PDF-1.4\n", type="application/pdf")
     add_response(httpx2_mock, stream=False, headers={"x-venice-responses-lane": "native"})
     run(
-        chat_model(False, vision=True),
+        chat_model(False, vision=vision),
         stream=False,
         attachments=[pdf],
         responses_api="native",
@@ -661,12 +662,30 @@ def test_pdf_works_on_native_and_is_rejected_on_compat(
 
     with pytest.raises(llm.ModelError, match="compat lane.*application/pdf"):
         run(
-            chat_model(False, vision=True),
+            chat_model(False, vision=vision),
             stream=False,
             attachments=[pdf],
             responses_api="compat",
         )
     assert len(httpx2_mock.get_requests()) == 1
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_direct_responses_pdf_decoupled_from_vision_and_e2ee_excluded(
+    is_async, httpx2_mock, mock_venice_api_key, request_json
+):
+    pdf = llm.Attachment(content=b"%PDF-1.4\n", type="application/pdf")
+    non_vision = make(is_async, vision=False)
+    assert non_vision.attachment_types == {"application/pdf"}
+    add_response(httpx2_mock, stream=False, headers={"x-venice-responses-lane": "native"})
+    run(non_vision, stream=False, attachments=[pdf], responses_api="native")
+    assert request_json()["input"][0]["content"][1]["type"] == "input_file"
+
+    with pytest.raises(llm.ModelError, match="compat lane.*application/pdf"):
+        run(non_vision, stream=False, attachments=[pdf], responses_api="compat")
+
+    e2ee = make(is_async, vision=True, model_spec={"capabilities": {"supportsE2EE": True}})
+    assert "application/pdf" not in e2ee.attachment_types
 
 
 @pytest.mark.parametrize(
@@ -679,7 +698,7 @@ def test_pdf_works_on_native_and_is_rejected_on_compat(
             "audio/wav.*use Chat Completions",
         ),
         (
-            {"vision": True},
+            {"vision": False},
             llm.Attachment(content=b"%PDF-1.4\n", type="application/pdf"),
             "compat",
             "compat lane.*application/pdf",

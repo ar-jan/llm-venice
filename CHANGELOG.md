@@ -4,6 +4,11 @@
 
 ### New features
 
+- Chat models now accept `application/pdf` attachments independently of
+  `supportsVision` (`vision=True`), because Venice's `/chat/completions`
+  extracts PDFs server-side to text before invoking the model. Direct
+  `VeniceResponses` models also accept `application/pdf` on non-E2EE routes,
+  guarded by the existing `compat`-lane rejection.
 - Chat and Responses models record `resolved_model` (as `venice/<id>`) whenever
   Venice returns a different model ID than requested — such as deprecated-model
   auto-remaps, Anthropic `fallbacks`, or dated snapshot IDs — so
