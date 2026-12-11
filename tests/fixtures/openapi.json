@@ -3025,6 +3025,27 @@
         "response_format": "json",
         "timestamps": false
       }
+    },
+    "CreateClonedVoiceRequestSchema": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "The voice sample audio file (multipart/form-data, field name \"file\"). Accepted containers depend on the selected model: `tts-chatterbox-hd` accepts MP3, WAV, FLAC, and M4A; `tts-minimax-speech-02-hd` accepts MP3 and WAV only. Recommended: a clean speech recording of at least 5\u201310 seconds.",
+          "format": "binary"
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "tts-chatterbox-hd",
+            "tts-minimax-speech-02-hd"
+          ],
+          "default": "tts-chatterbox-hd",
+          "description": "The Venice TTS model the cloned voice will be paired with. The returned voice handle is only valid against this model on POST /v1/audio/speech.",
+          "example": "tts-chatterbox-hd"
+        }
+      },
+      "description": "Request to create a cloned voice from an audio sample. The returned `vv_<id>` handle is passed back as the `voice` parameter on POST /v1/audio/speech."
     }
   },
   "resources": {
@@ -7173,6 +7194,54 @@
             "schema": {
               "type": "string",
               "description": "The transcribed text in plain text format"
+            }
+          }
+        }
+      }
+    },
+    "POST /audio/voices": {
+      "requestBody": {
+        "content": {
+          "multipart/form-data": {
+            "schema": {
+              "$ref": "#/components/schemas/CreateClonedVoiceRequestSchema"
+            }
+          }
+        }
+      },
+      "response": {
+        "description": "Voice cloned successfully",
+        "headers": {
+          "X-Balance-Remaining": {
+            "description": "Remaining x402 credit balance in USD after this request (only present for x402 auth).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "4.230000"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "The cloned voice handle. Pass this to POST /v1/audio/speech as the `voice` parameter alongside the same `model` used to create it. Handles expire automatically after the per-model retention window (currently 7 days for both supported models); for `tts-minimax-speech-02-hd` each successful TTS request resets that window.",
+                  "example": "vv_voice_abc123xyz"
+                },
+                "model": {
+                  "type": "string",
+                  "description": "The Venice TTS model this voice can be used with.",
+                  "example": "tts-chatterbox-hd"
+                }
+              },
+              "required": [
+                "id",
+                "model"
+              ],
+              "additionalProperties": false
             }
           }
         }

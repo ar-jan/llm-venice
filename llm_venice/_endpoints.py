@@ -45,6 +45,7 @@ from .types import (
     ApiKeyModelPrivacy,
     CharacterSortBy,
     CharacterSortOrder,
+    ClonedVoice,
     EmbeddingEncodingFormat,
     EmbeddingResponse,
     ImageOutputFormat,
@@ -1031,6 +1032,19 @@ def parse_transcription(
             raise VeniceResponseError(action, "expected plain text but received JSON")
         return response.text
     return resource(json_object(response, action), TranscriptionResponse, action)
+
+
+VOICE_CLONE_ACTION = "Cloning voice"
+
+
+class VoiceCloneInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model: str = Field(min_length=1, strict=True)
+    filename: str | None = Field(default=None, min_length=1, strict=True)
+
+
+def parse_cloned_voice(response: httpx2.Response) -> ClonedVoice:
+    return resource(json_object(response, VOICE_CLONE_ACTION), ClonedVoice, VOICE_CLONE_ACTION)
 
 
 # The CLI and public methods share these operations; only public methods unwrap data.
