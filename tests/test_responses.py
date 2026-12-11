@@ -728,3 +728,132 @@ def test_cli_option(cli_runner, httpx2_mock, mock_venice_api_key, hermetic_venic
     )
     assert result.exit_code == 1
     assert "responses_api" in result.output
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("delegated", [False, True])
+@pytest.mark.parametrize(
+    "returned_model,expected",
+    [
+        ("test-model", None),
+        ("openai-gpt-54-2026-01-15", "venice/openai-gpt-54-2026-01-15"),
+        ("venice/openai-gpt-54-2026-01-15", "venice/openai-gpt-54-2026-01-15"),
+    ],
+)
+def test_resolved_model_recorded_on_responses(
+    is_async, stream, delegated, returned_model, expected, httpx2_mock, mock_venice_api_key
+):
+    item = message("Hello")
+    final_payload = payload(item, model=returned_model)
+    if stream:
+        body = sse(
+            {
+                "type": "response.created",
+                "response": payload(status="in_progress", model=returned_model),
+            },
+            {
+                "type": "response.output_item.added",
+                "output_index": 0,
+                "item": {**item, "content": []},
+            },
+            {"type": "response.output_text.delta", "item_id": "msg_1", "delta": "Hello"},
+            {"type": "response.output_item.done", "output_index": 0, "item": item},
+            {"type": "response.completed", "response": final_payload},
+        )
+        add_response(httpx2_mock, stream=True, body=body)
+    else:
+        add_response(httpx2_mock, stream=False, body=final_payload)
+
+    model = chat_model(is_async) if delegated else make(is_async)
+    options = {"responses_api": "compat"} if delegated else {}
+    _, response = run(model, stream=stream, **options)
+    assert response.resolved_model == expected
+
+
+@pytest.mark.parametrize("cls", [VeniceResponses, AsyncVeniceResponses])
+def test_responses_json_replacements_extend_llm_and_match_chat(cls):
+    from llm.default_plugins.openai_models import Responses
+    from llm.logs import condense_payload, resolve_payload
+
+    replacements = cls.json_replacements
+    for key, value in Responses.json_replacements.items():
+        assert replacements[key] == value
+    # Every Responses key must also resolve through VeniceChat (what llm.get_model returns).
+    for key, value in replacements.items():
+        assert VeniceChat.json_replacements[key] == value
+
+    for lane, marker in (
+        ("native", "m.venice_headers_native"),
+        ("compat", "m.venice_headers_compat"),
+    ):
+        sample = {
+            **payload(message("Hello")),
+            "usage": {
+                "input_tokens": 10,
+                "input_tokens_details": {
+                    "cached_tokens": 0,
+                    "cache_write_tokens": 0,
+                    "cache_write_tokens_details": {"ttl_12h_tokens": 0, "ttl_30m_tokens": 0},
+                },
+                "output_tokens": 2,
+                "total_tokens": 12,
+            },
+            "venice_headers": {"x-venice-responses-lane": lane},
+        }
+        condensed = condense_payload(sample, [], model_replacements=replacements)
+        assert condensed is not None
+        assert f'"{marker}"' in condensed
+        assert '"m.venice_input_tokens_details_0"' in condensed
+        assert resolve_payload(condensed, [], model_replacements=replacements) == sample
+        assert (
+            resolve_payload(condensed, [], model_replacements=VeniceChat.json_replacements)
+            == sample
+        )
+
+
+def test_cli_responses_log_condensing_round_trip(
+    cli_runner, httpx2_mock, mock_venice_api_key, hermetic_venice_catalog
+):
+    import sqlite_utils
+
+    hermetic_venice_catalog()
+    native_body = {
+        **payload(message("Hello")),
+        "model": "openai-gpt-4o-mini-2024-07-18",
+        "usage": {
+            "input_tokens": 10,
+            "input_tokens_details": {
+                "cached_tokens": 0,
+                "cache_write_tokens": 0,
+                "cache_write_tokens_details": {"ttl_12h_tokens": 0, "ttl_30m_tokens": 0},
+            },
+            "output_tokens": 2,
+            "total_tokens": 12,
+        },
+    }
+    add_response(
+        httpx2_mock,
+        stream=False,
+        body=native_body,
+        headers={"x-venice-responses-lane": "native"},
+    )
+    result = cli_runner.invoke(
+        cli,
+        ["-m", "venice/test-model", "--no-stream", "-o", "responses_api", "native", "hi"],
+        input="",
+    )
+    assert result.exit_code == 0, result.output
+
+    db_path = cli_runner.invoke(cli, ["logs", "path"]).stdout.strip()
+    db = sqlite_utils.Database(db_path)
+    stored_row = next(db["turns"].rows)
+    assert stored_row["resolved_model"] == "venice/openai-gpt-4o-mini-2024-07-18"
+    assert '"m.venice_headers_native"' in stored_row["response_json"]
+    assert '"m.venice_input_tokens_details_0"' in stored_row["response_json"]
+
+    logs = cli_runner.invoke(cli, ["logs", "-m", "venice/openai-gpt-4o-mini-2024-07-18", "--json"])
+    assert logs.exit_code == 0, logs.exception
+    entries = json.loads(logs.stdout)
+    assert len(entries) == 1
+    assert entries[0]["response_json"]["venice_headers"] == {"x-venice-responses-lane": "native"}

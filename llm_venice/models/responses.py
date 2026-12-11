@@ -14,7 +14,7 @@ import copy
 from collections.abc import AsyncGenerator, Generator
 from itertools import islice
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional
+from typing import Any, ClassVar, Dict, List, Optional
 
 import llm
 from llm.default_plugins.openai_models import AsyncResponses, Responses
@@ -23,11 +23,13 @@ from llm_venice._options import CatalogOptionsMixin, normalize_policy
 from llm_venice.constants import VENICE_API_BASE
 from ._common import initialize_model, model_error_boundary, warn_deprecated
 from .chat import (
+    _VENICE_RESPONSES_JSON_REPLACEMENTS,
     VeniceChat,
     VeniceWebSearch,
     _check_attachment_limits,
     _make_json_schema_strict,
     _openai_client,
+    _set_resolved_model,
     _split_server_side_tools,
     _wire_value,
 )
@@ -333,7 +335,12 @@ class _VeniceResponsesMixin:
     needs_key = "venice"
     key_env_var = "LLM_VENICE_KEY"
     supports_web_search = False
-    model_spec: dict
+    model_spec: dict[str, Any]
+    # NEVER remove or change an existing entry - only ever append new ones.
+    json_replacements: ClassVar[dict[str, Any]] = {
+        **Responses.json_replacements,
+        **_VENICE_RESPONSES_JSON_REPLACEMENTS,
+    }
 
     def __init__(
         self,
@@ -434,6 +441,7 @@ class VeniceResponses(_VeniceResponsesMixin, CatalogOptionsMixin, Responses):  #
         finally:
             events.close()
         _add_headers(response, headers)
+        _set_resolved_model(self, response)
 
 
 class AsyncVeniceResponses(_VeniceResponsesMixin, CatalogOptionsMixin, AsyncResponses):  # type: ignore[reportIncompatibleMethodOverride]
@@ -461,3 +469,4 @@ class AsyncVeniceResponses(_VeniceResponsesMixin, CatalogOptionsMixin, AsyncResp
         finally:
             await events.aclose()
         _add_headers(response, headers)
+        _set_resolved_model(self, response)

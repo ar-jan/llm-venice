@@ -4,6 +4,15 @@
 
 ### New features
 
+- Chat and Responses models record `resolved_model` (as `venice/<id>`) whenever
+  Venice returns a different model ID than requested — such as deprecated-model
+  auto-remaps, Anthropic `fallbacks`, or dated snapshot IDs — so
+  `llm logs -m venice/<id>` matches both requested and resolved turns.
+- Chat and Responses models declare append-only `json_replacements` extending
+  `llm`'s OpenAI dictionaries for repeated Venice boilerplate (default
+  `venice_parameters`, `venice_headers` lanes, and zeroed Responses
+  `input_tokens_details`), shrinking stored `response_json` payloads in `llm`'s
+  log database.
 - Chat models send Gemini thought signatures back on later turns, as Venice asks:
   an assistant message's `thought_signature`, `extra_content` and `reasoning_details`,
   and each tool call's `thought_signature`, exactly as received and only to the model
