@@ -4,6 +4,9 @@
 
 ### New features
 
+- `edit_image()` and `multi_edit_image()` accept `extra_body` for
+  forward-compatible API fields (for both JSON and multipart requests), with
+  reserved-field collision checks matching `ImageParams` and `SpeechParams`.
 - Chat models now accept `application/pdf` attachments independently of
   `supportsVision` (`vision=True`), because Venice's `/chat/completions`
   extracts PDFs server-side to text before invoking the model. Direct
@@ -155,6 +158,15 @@
 
 ### Other changes and fixes
 
+- Aligned `supportsTransparentBackground` catalog validation across image
+  generation (`llm_venice/_options.py`) and image editing
+  (`llm_venice/cli/edit.py`): omitting `supportsTransparentBackground` inside a
+  populated `constraints` dict is treated as unsupported (matching live Venice
+  catalog entries), while missing or empty `constraints` remains unconstrained.
+- Enabled Pyright strict mode on `llm_venice/_files.py`,
+  `llm_venice/_notices.py`, `llm_venice/models/embedding.py`, and
+  `llm_venice/models/responses.py`, and expanded wheel consumer type tests to
+  cover every public client method and export.
 - Creating an API key no longer sends an empty `expiresAt` and null limits when they
   are not set; only the given settings are sent.
 - `prompt_cache_retention` is checked locally against `default`, `extended` and `24h`.
