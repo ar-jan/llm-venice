@@ -121,7 +121,9 @@ def normalize_policy(kind: str, spec: Any, image_constraints: Any = None) -> dic
                 ):
                     continue
                 fields[name] = {"choices": values}
-        if constraints.get("supportsTransparentBackground") is False:
+        # Venice omits supportsTransparentBackground for non-supporting models rather
+        # than sending false, so absence inside populated constraints means unsupported.
+        if constraints and constraints.get("supportsTransparentBackground") is not True:
             fields["transparent_background"] = {"choices": [False]}
         policy["text_limit"] = _positive_int(constraints.get("promptCharacterLimit"))
     elif kind == "tts":

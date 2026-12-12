@@ -56,6 +56,7 @@ def _check_edit_request(
             problems.append(f"--{name.replace('_', '-')} for {model} must be one of: {allowed}")
     if (
         options.get("transparent_background")
+        and constraints
         and constraints.get("supportsTransparentBackground") is not True
     ):
         problems.append(f"{model} does not support transparent backgrounds")

@@ -129,16 +129,22 @@ def test_installed_wheel_consumer_types(installed_wheel):
 from typing_extensions import assert_type
 from llm_venice import (
     VeniceClient, AsyncVeniceClient, ImageParams, SpeechParams,
-    ImageResult, ImageEditResult, GeneratedImage, SpeechResult, SpeechStream, AsyncSpeechStream,
-    UsageHistoryCsv, VeniceResponses, AsyncVeniceResponses,
-    load_catalog, refresh_catalog, VeniceError, VeniceAPIError, MissingKeyError,
-    VeniceWebSearch, VeniceXSearch, venice_augment_search, venice_augment_search_exa,
+    ImageResult, ImageEditResult, GeneratedImage, ModelDeprecation,
+    SpeechResult, SpeechStream, AsyncSpeechStream,
+    UsageHistoryCsv, VeniceEmbeddingModel, VeniceResponses, AsyncVeniceResponses,
+    load_catalog, refresh_catalog,
+    VeniceError, VeniceAPIError, ContentViolationError, AuthenticationError,
+    RateLimitError, VeniceConnectionError, VeniceResponseError, MissingKeyError,
+    VeniceWebSearch, VeniceXSearch,
+    venice_augment_search, venice_augment_search_brave, venice_augment_search_google,
+    venice_augment_search_exa, venice_augment_scrape,
 )
 from llm_venice.types import (
-    ModelInfo, Character, ApiKey, CreatedApiKey, RateLimits, RateLimitLogEntry,
-    BillingBalance, UsageAnalytics, UsageHistoryPage,
+    ModelInfo, Character, CharacterReviewPage, ApiKey, CreatedApiKey,
+    RateLimits, RateLimitLogEntry, BillingBalance, UsageAnalytics, UsageHistoryPage,
+    AugmentSearchResponse, AugmentSearchResult, AugmentScrapeResponse,
+    AugmentTextParserResponse, EmbeddingResponse,
 )
-from llm_venice.types import AugmentSearchResponse, AugmentSearchResult
 from llm_venice.catalog import save_catalog, catalog_path
 
 def use(client: VeniceClient) -> None:
@@ -148,8 +154,16 @@ def use(client: VeniceClient) -> None:
     assert_type(client.list_models()[0]["id"], str)
     assert_type(client.list_models()[0].get("created"), int | None)
     assert_type(client.list_characters(adult=False), list[Character])
+    assert_type(client.get_character("alan-watts"), Character)
+    assert_type(client.list_character_reviews("alan-watts", page=1, page_size=20), CharacterReviewPage)
     assert_type(client.list_api_keys(), list[ApiKey])
+    assert_type(client.get_api_key("key-id"), ApiKey)
     assert_type(client.create_api_key(key_type="ADMIN"), CreatedApiKey)
+    assert_type(
+        client.update_api_key("key-id", description="updated", limit_usd=None, ip_allowlist=[]),
+        ApiKey,
+    )
+    assert_type(client.delete_api_key("key-id"), None)
     assert_type(client.get_billing_balance(), BillingBalance)
     assert_type(client.list_usage_history(), UsageHistoryPage)
     assert_type(client.export_usage_history(), UsageHistoryCsv)
@@ -158,8 +172,23 @@ def use(client: VeniceClient) -> None:
     assert_type(client.get_rate_limits_log(), list[RateLimitLogEntry])
     assert_type(client.augment_search("query", limit=5, provider="exa"), AugmentSearchResponse)
     assert_type(client.augment_search("query")["results"], list[AugmentSearchResult])
+    assert_type(client.augment_scrape("https://example.com"), AugmentScrapeResponse)
+    assert_type(client.augment_parse_text(b"%PDF-1.4"), AugmentTextParserResponse)
+    assert_type(
+        client.augment_parse_text(b"%PDF-1.4", filename="doc.pdf", response_format="json"),
+        AugmentTextParserResponse,
+    )
+    assert_type(
+        client.augment_parse_text(b"%PDF-1.4", filename="doc.pdf", response_format="text"),
+        str,
+    )
+    assert_type(client.create_embeddings("embed-model", "hello", dimensions=256), EmbeddingResponse)
+    assert_type(client.create_embeddings("embed-model", ["a", "b"], encoding_format="base64"), EmbeddingResponse)
     assert_type(venice_augment_search("query", provider="google"), AugmentSearchResponse)
+    assert_type(venice_augment_search_brave("query", limit=3), AugmentSearchResponse)
+    assert_type(venice_augment_search_google("query"), AugmentSearchResponse)
     assert_type(venice_augment_search_exa("query", limit=3), AugmentSearchResponse)
+    assert_type(venice_augment_scrape("https://example.com"), AugmentScrapeResponse)
     result: AugmentSearchResult = {
         "title": "Search result", "url": "https://example.com", "content": None, "date": None,
     }
@@ -170,8 +199,14 @@ def use(client: VeniceClient) -> None:
     assert_type(client.upscale_image(b"image"), GeneratedImage)
     assert_type(client.list_image_styles(), list[str])
     assert_type(client.remove_image_background(b"image"), GeneratedImage)
-    assert_type(client.edit_image(b"image", "hello", aspect_ratio="16:9"), ImageEditResult)
-    assert_type(client.multi_edit_image([b"image"], "hello", quality="high"), ImageEditResult)
+    assert_type(
+        client.edit_image(b"image", "hello", aspect_ratio="16:9", extra_body={"future": True}),
+        ImageEditResult,
+    )
+    assert_type(
+        client.multi_edit_image([b"image"], "hello", quality="high", extra_body={"future": 1}),
+        ImageEditResult,
+    )
     with client.stream_speech("model", "hello") as stream:
         assert_type(stream, SpeechStream)
         assert_type(stream.save("audio.wav"), Path)
@@ -184,17 +219,45 @@ async def use_async(client: AsyncVeniceClient) -> None:
     assert_type(await client.list_models(), list[ModelInfo])
     assert_type(await client.list_model_traits(), dict[str, str])
     assert_type(await client.get_model_compatibility_mapping(), dict[str, str])
+    assert_type(await client.list_characters(adult=False), list[Character])
+    assert_type(await client.get_character("alan-watts"), Character)
+    assert_type(await client.list_character_reviews("alan-watts"), CharacterReviewPage)
+    assert_type(await client.list_api_keys(), list[ApiKey])
+    assert_type(await client.get_api_key("key-id"), ApiKey)
+    assert_type(await client.create_api_key(key_type="INFERENCE"), CreatedApiKey)
+    assert_type(await client.update_api_key("key-id", limit_diem=5.0), ApiKey)
+    assert_type(await client.delete_api_key("key-id"), None)
     assert_type(await client.get_billing_balance(), BillingBalance)
     assert_type(await client.list_usage_history(), UsageHistoryPage)
     assert_type(await client.export_usage_history(), UsageHistoryCsv)
     assert_type(await client.get_usage_analytics(), UsageAnalytics)
+    assert_type(await client.get_rate_limits(), RateLimits)
+    assert_type(await client.get_rate_limits_log(), list[RateLimitLogEntry])
     assert_type(await client.list_image_styles(), list[str])
     assert_type(await client.generate_image("model", "hello"), ImageResult)
+    assert_type(await client.upscale_image(b"image"), GeneratedImage)
     assert_type(await client.remove_image_background(b"image"), GeneratedImage)
-    assert_type(await client.edit_image(b"image", "hello"), ImageEditResult)
-    assert_type(await client.multi_edit_image([b"image"], "hello"), ImageEditResult)
+    assert_type(
+        await client.edit_image(b"image", "hello", extra_body={"future": True}),
+        ImageEditResult,
+    )
+    assert_type(
+        await client.multi_edit_image([b"image"], "hello", extra_body={"future": 1}),
+        ImageEditResult,
+    )
     assert_type(await client.generate_speech("model", "hello"), SpeechResult)
     assert_type(await client.augment_search("query"), AugmentSearchResponse)
+    assert_type(await client.augment_scrape("https://example.com"), AugmentScrapeResponse)
+    assert_type(await client.augment_parse_text(b"%PDF-1.4"), AugmentTextParserResponse)
+    assert_type(
+        await client.augment_parse_text(b"%PDF-1.4", response_format="json"),
+        AugmentTextParserResponse,
+    )
+    assert_type(
+        await client.augment_parse_text(b"%PDF-1.4", response_format="text"),
+        str,
+    )
+    assert_type(await client.create_embeddings("embed-model", ["a", "b"]), EmbeddingResponse)
     async with client.stream_speech("model", "hello") as stream:
         assert_type(stream, AsyncSpeechStream)
         assert_type(await stream.save("out.wav"), Path)
@@ -207,12 +270,23 @@ async def use_async(client: AsyncVeniceClient) -> None:
 def exported_symbols() -> tuple[
     type[VeniceError],
     type[VeniceAPIError],
+    type[ContentViolationError],
+    type[AuthenticationError],
+    type[RateLimitError],
+    type[VeniceConnectionError],
+    type[VeniceResponseError],
     type[MissingKeyError],
+    ModelDeprecation,
+    VeniceEmbeddingModel,
     VeniceWebSearch,
     VeniceXSearch,
     VeniceResponses,
     AsyncVeniceResponses,
 ]:
+    deprecation = ModelDeprecation(deprecated=True, warning="soon", date=None, replacement="new")
+    assert_type(deprecation, ModelDeprecation)
+    embedding = VeniceEmbeddingModel("text-embedding-bge-m3", dimensions=256)
+    assert_type(embedding, VeniceEmbeddingModel)
     responses = VeniceResponses("model", supports_web_search=True, model_spec={})
     async_responses = AsyncVeniceResponses("model", supports_web_search=True, model_spec={})
     assert_type(responses, VeniceResponses)
@@ -220,7 +294,14 @@ def exported_symbols() -> tuple[
     return (
         VeniceError,
         VeniceAPIError,
+        ContentViolationError,
+        AuthenticationError,
+        RateLimitError,
+        VeniceConnectionError,
+        VeniceResponseError,
         MissingKeyError,
+        deprecation,
+        embedding,
         VeniceWebSearch(),
         VeniceXSearch(),
         responses,

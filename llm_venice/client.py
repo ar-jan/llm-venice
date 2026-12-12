@@ -607,7 +607,9 @@ class VeniceClient(_Configuration):
         ``image`` is a path, bytes or borrowed binary file, uploaded as a file, or a
         str starting with http:// or https://, which Venice fetches. ``model`` is an
         edit model ID; omitted, Venice uses its default edit model. Options left out
-        use Venice's defaults (see ``ImageEditOptions``). No catalog checks are made.
+        use Venice's defaults (see ``ImageEditOptions``); ``extra_body`` forwards
+        additional API fields without overriding declared parameters. No catalog
+        checks are made.
         """
         self._ensure_open()
         url = ep.validate_web_url(image) if ep.is_image_url(image) else None
@@ -1158,7 +1160,9 @@ class AsyncVeniceClient(_Configuration):
         ``image`` is a path, bytes or borrowed binary file, uploaded as a file, or a
         str starting with http:// or https://, which Venice fetches. ``model`` is an
         edit model ID; omitted, Venice uses its default edit model. Options left out
-        use Venice's defaults (see ``ImageEditOptions``). No catalog checks are made.
+        use Venice's defaults (see ``ImageEditOptions``); ``extra_body`` forwards
+        additional API fields without overriding declared parameters. No catalog
+        checks are made.
         """
         self._ensure_open()
         url = ep.validate_web_url(image) if ep.is_image_url(image) else None

@@ -770,12 +770,13 @@ def parse_upscale(response: httpx2.Response) -> GeneratedImage:
 IMAGE_EDIT_ACTION = "Editing image"
 # "auto", or a ratio of two decimal numbers such as 16:9 or 19.5:9.
 ASPECT_RATIO_PATTERN = r"^(?:auto|\d+(?:\.\d+)?:\d+(?:\.\d+)?)$"
+_EDIT_RESERVED = {"image", "images", "modelId"}
 
 
 class ImageEditInput(BaseModel):
     """Settings for single-image edits; None leaves a field out."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     prompt: str = Field(min_length=1, max_length=32768)
     # Free-form: the edit model list changes too often to keep an enum.
     model: str | None = Field(default=None, min_length=1)
@@ -787,6 +788,7 @@ class ImageEditInput(BaseModel):
     enhance_prompt: bool | None = Field(default=None, strict=True)
     disable_prompt_optimization_thinking: bool | None = Field(default=None, strict=True)
     anon_user_id: AnonUserId | None = None
+    extra_body: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def _transparent_format(self) -> Self:
@@ -794,11 +796,29 @@ class ImageEditInput(BaseModel):
             raise ValueError("transparent_background requires output_format png or webp")
         return self
 
+    @model_validator(mode="after")
+    def _check_extra_body(self) -> Self:
+        if not self.extra_body:
+            return self
+        reserved = _EDIT_RESERVED | set(type(self).model_fields)
+        collisions = reserved.intersection(self.extra_body)
+        if collisions:
+            raise ValueError(
+                f"extra_body conflicts with reserved fields: {', '.join(sorted(collisions))}"
+            )
+        try:
+            json.dumps(self.extra_body, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"extra_body must contain JSON-compatible values: {exc}") from None
+        return self
+
     def body(self, model_key: str = "model") -> dict[str, Any]:
         """The JSON fields, naming the model with ``model_key`` (multi-edit uses modelId)."""
-        body = self.model_dump(exclude_none=True, exclude={"model"})
+        body = self.model_dump(exclude_none=True, exclude={"model", "extra_body"})
         if self.model is not None:
             body = {model_key: self.model, **body}
+        if self.extra_body:
+            body.update(self.extra_body)
         return body
 
 
@@ -822,10 +842,17 @@ def data_url(file: tuple[str, bytes] | tuple[str, bytes, str]) -> str:
 
 def form_fields(body: dict[str, Any]) -> dict[str, str]:
     """Encode JSON fields as multipart form values, with booleans as true/false."""
-    return {
-        key: ("true" if value else "false") if isinstance(value, bool) else str(value)
-        for key, value in body.items()
-    }
+    fields: dict[str, str] = {}
+    for key, value in body.items():
+        if value is None:
+            continue
+        if isinstance(value, bool):
+            fields[key] = "true" if value else "false"
+        elif isinstance(value, (dict, list, tuple)):
+            fields[key] = json.dumps(value, allow_nan=False)
+        else:
+            fields[key] = str(value)
+    return fields
 
 
 def parse_image_edit(response: httpx2.Response, action: str) -> ImageEditResult:

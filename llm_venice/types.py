@@ -51,6 +51,7 @@ class ImageEditOptions(TypedDict, total=False):
     enhance_prompt: bool
     disable_prompt_optimization_thinking: bool
     anon_user_id: str
+    extra_body: dict[str, Any]
 
 
 ImageQuality = Literal["low", "medium", "high"]
