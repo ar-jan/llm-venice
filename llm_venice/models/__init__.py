@@ -103,6 +103,7 @@ def register_venice_models(register):
                 vision=capabilities.get("supportsVision") is True,
                 audio=capabilities.get("supportsAudioInput") is True,
                 video=capabilities.get("supportsVideoInput") is True,
+                pdf=True,
                 supports_schema=capabilities.get("supportsResponseSchema") is True,
                 supports_tools=capabilities.get("supportsFunctionCalling") is True,
                 supports_web_search=web,
