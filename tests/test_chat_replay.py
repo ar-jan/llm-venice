@@ -318,3 +318,24 @@ def test_cache_control_is_checked(httpx2_mock, mock_venice_api_key):
     with pytest.raises(llm.ModelError, match="does not take cache_control"):
         make(False).prompt("x", cache_control="5m", responses_api="auto", stream=False).text()
     assert not httpx2_mock.get_requests()
+
+
+def test_replay_fields_match_resolved_model_and_requested_alias(
+    httpx2_mock, mock_venice_api_key, request_json
+):
+    # Continuing on the requested alias OR switching to the resolved model replays the signature;
+    # switching to an unrelated model drops it.
+    for next_model, expected in (
+        ("venice/gemini-alias", True),
+        ("venice/gemini", True),
+        ("venice/other-model", False),
+    ):
+        add_completion(httpx2_mock, completion(thought_signature=SIGNATURE))
+        add_completion(httpx2_mock, completion("Two"))
+        conversation = make(False, "venice/gemini-alias").conversation()
+        first = conversation.prompt("first", stream=False)
+        first.text()
+        assert first.resolved_model == "venice/gemini"
+        conversation.model = make(False, next_model)
+        conversation.prompt("second", stream=False).text()
+        assert ("thought_signature" in assistant(request_json)) is expected

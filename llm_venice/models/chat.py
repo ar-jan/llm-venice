@@ -5,7 +5,7 @@ import copy
 import inspect
 from itertools import islice
 import json
-from typing import TYPE_CHECKING, Annotated, Any, Dict, List, Literal, Optional, Union
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Dict, List, Literal, Optional, Union
 
 import llm
 from llm.utils import remove_dict_none_values
@@ -13,7 +13,12 @@ from llm_venice import _logging
 from llm_venice._options import CatalogOptionsMixin, normalize_policy, parse_json_object
 from ._common import model_error_boundary
 from ._common import initialize_model, normalize_model_id, warn_deprecated
-from llm.default_plugins.openai_models import AsyncChat, Chat, ImageDetailWithOriginalEnum
+from llm.default_plugins.openai_models import (
+    AsyncChat,
+    Chat,
+    ImageDetailWithOriginalEnum,
+    Responses,
+)
 from llm_venice.constants import (
     NON_OPENAI_COMPATIBLE_PARAMS,
     VENICE_API_BASE,
@@ -726,7 +731,10 @@ def _replay_events(model: Any, response: Any, chunks: Optional[List[Any]]) -> Li
     metadata = _replay_metadata(response.response_json, chunks)
     if not metadata:
         return []
-    venice = {"model": model.model_name, **metadata}
+    venice: Dict[str, Any] = {"model": model.model_name, **metadata}
+    resolved = getattr(response, "resolved_model", None)
+    if isinstance(resolved, str) and resolved:
+        venice["resolved_model"] = normalize_model_id(resolved)
     return [StreamEvent(type="reasoning", chunk="", provider_metadata={"venice": venice})]
 
 
@@ -740,8 +748,12 @@ def _add_replay_fields(entry: Dict[str, Any], message: Any, model_name: str) -> 
         if isinstance(part, ReasoningPart)
     ]
     metadata = next((item for item in reversed(recorded) if isinstance(item, dict)), None)
-    # Another model would not know what to do with these fields.
-    if metadata is None or metadata.get("model") != model_name:
+    # Another model would not know what to do with these fields; allow either
+    # the requested alias or the resolved model that actually produced them.
+    if metadata is None:
+        return
+    allowed = {metadata.get("model"), metadata.get("resolved_model")} - {None}
+    if model_name not in allowed:
         return
     entry.update(metadata.get("message") or {})
     signatures = metadata.get("tool_calls") or {}
@@ -912,8 +924,69 @@ def _redact_video_urls(data: Any) -> None:
                 video["url"] = "data:..."
 
 
+def _set_resolved_model(model: Any, response: Any) -> None:
+    """Record the model ID Venice actually ran when it differs from the requested one."""
+    payload = getattr(response, "response_json", None)
+    if not isinstance(payload, dict):
+        return
+    resolved = payload.get("model")
+    if not isinstance(resolved, str):
+        return
+    bare = normalize_model_id(resolved).strip()
+    if bare and bare != model.model_name:
+        response.set_resolved_model(f"venice/{bare}")
+
+
+# Recurring Venice boilerplate for llm's response_json log condensing.
+# NEVER remove or change an existing entry - only ever append new ones.
+# Stored payloads resolve against these keys at read time.
+_VENICE_CHAT_JSON_REPLACEMENTS: Dict[str, Any] = {
+    "venice_parameters_0": {
+        "strip_thinking_response": False,
+        "disable_thinking": False,
+        "enable_e2ee": True,
+        "enable_web_search": "off",
+        "enable_web_scraping": False,
+        "enable_web_citations": False,
+        "include_search_results_in_stream": False,
+        "include_venice_system_prompt": True,
+        "enable_x_search": False,
+        "web_search_citations": [],
+        "return_search_results_as_documents": False,
+    },
+}
+
+_VENICE_RESPONSES_JSON_REPLACEMENTS: Dict[str, Any] = {
+    "venice_headers_native": {
+        "x-venice-responses-lane": "native",
+    },
+    "venice_headers_compat": {
+        "x-venice-responses-lane": "compat",
+    },
+    "venice_input_tokens_details_0": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_tokens_details": {
+            "ttl_12h_tokens": 0,
+            "ttl_30m_tokens": 0,
+        },
+    },
+}
+
+
 class _VeniceMessages:
     """Chat message serialization shared by the sync and async chat models."""
+
+    # NEVER remove or change an existing entry - only ever append new ones.
+    # llm resolves logged payloads through get_model(), which returns VeniceChat
+    # for both Chat Completions and -o responses_api (or direct VeniceResponses)
+    # turns, so this dictionary extends both Chat and Responses defaults.
+    json_replacements: ClassVar[dict[str, Any]] = {
+        **Chat.json_replacements,
+        **Responses.json_replacements,
+        **_VENICE_CHAT_JSON_REPLACEMENTS,
+        **_VENICE_RESPONSES_JSON_REPLACEMENTS,
+    }
 
     def build_messages(self, prompt, conversation, image_detail=None):
         _check_attachment_limits(self, prompt)
@@ -1043,6 +1116,7 @@ class VeniceChat(_VeniceMessages, CatalogOptionsMixin, Chat):
             # Non-streaming response_json is the full JSON response already.
             yield from events
             _redact_video_urls(response._prompt_json)
+            _set_resolved_model(self, response)
             yield from _replay_events(self, response, None)
             return
         chunks: List[Any] = []
@@ -1058,6 +1132,7 @@ class VeniceChat(_VeniceMessages, CatalogOptionsMixin, Chat):
             events.close()
         _redact_video_urls(response._prompt_json)
         _add_stream_metadata(response, chunks)
+        _set_resolved_model(self, response)
         yield from _replay_events(self, response, chunks)
 
     def build_kwargs(self, prompt, stream):
@@ -1150,6 +1225,7 @@ class AsyncVeniceChat(_VeniceMessages, CatalogOptionsMixin, AsyncChat):
                 async for event in events:
                     yield event
                 _redact_video_urls(response._prompt_json)
+                _set_resolved_model(self, response)
                 for event in _replay_events(self, response, None):
                     yield event
                 return
@@ -1170,6 +1246,7 @@ class AsyncVeniceChat(_VeniceMessages, CatalogOptionsMixin, AsyncChat):
             await events.aclose()
         _redact_video_urls(response._prompt_json)
         _add_stream_metadata(response, chunks)
+        _set_resolved_model(self, response)
         for event in _replay_events(self, response, chunks):
             yield event
 

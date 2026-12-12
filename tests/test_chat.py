@@ -1895,3 +1895,111 @@ def test_llm_option_flags_do_not_replace_venice_options(cls):
     assert issubclass(model.Options, VeniceChat.Options)
     assert {"min_p", "fallbacks", "reasoning"} <= set(model.Options.model_fields)
     assert model.Options.model_validate({"image_detail": "original"}).image_detail == "original"
+
+
+@pytest.mark.parametrize("cls", [VeniceChat, AsyncVeniceChat])
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize(
+    "returned_model,expected",
+    [
+        ("venice-model", None),
+        ("claude-opus-4-8", "venice/claude-opus-4-8"),
+        ("venice/claude-opus-4-8", "venice/claude-opus-4-8"),
+        ("openai-gpt-4o-mini-2024-07-18", "venice/openai-gpt-4o-mini-2024-07-18"),
+        ("", None),
+    ],
+)
+def test_resolved_model_recorded_when_different(
+    cls, stream, returned_model, expected, httpx2_mock, mock_venice_api_key
+):
+    if stream:
+        chunks = [
+            {
+                **stream_chunk([delta(role="assistant", content="ok")]),
+                "model": returned_model,
+            },
+            {
+                **stream_chunk([delta(finish_reason="stop")]),
+                "model": returned_model,
+            },
+        ]
+        add_stream(httpx2_mock, chunks)
+    else:
+        httpx2_mock.add_response(
+            method="POST", url=CHAT_URL, json={**COMPLETION, "model": returned_model}
+        )
+    model = cls("venice-model")
+
+    async def run_async():
+        response = model.prompt("hi", stream=stream)
+        await response.text()
+        return response
+
+    if cls is AsyncVeniceChat:
+        response = asyncio.run(run_async())
+    else:
+        response = model.prompt("hi", stream=stream)
+        response.text()
+
+    assert response.resolved_model == expected
+
+
+def test_cli_logs_match_resolved_model_and_condense_payload(
+    cli_runner, hermetic_venice_model, httpx2_mock, mock_venice_api_key
+):
+    import sqlite_utils
+    from llm.cli import cli
+
+    model = hermetic_venice_model()
+    default_vp = dict(VeniceChat.json_replacements["venice_parameters_0"])
+    body = {
+        **COMPLETION,
+        "model": "remapped-model",
+        "venice_parameters": default_vp,
+    }
+    httpx2_mock.add_response(method="POST", url=CHAT_URL, json=body)
+
+    result = cli_runner.invoke(cli, ["-m", model, "--no-stream", "hi"])
+    assert result.exit_code == 0, result.exception
+
+    # Stored turn payload condenses Venice's default venice_parameters block.
+    db_path = cli_runner.invoke(cli, ["logs", "path"]).stdout.strip()
+    db = sqlite_utils.Database(db_path)
+    stored_row = next(db["turns"].rows)
+    assert stored_row["resolved_model"] == "venice/remapped-model"
+    assert '"m.venice_parameters_0"' in stored_row["response_json"]
+
+    # Both requested and resolved model IDs match in llm logs -m, and the
+    # resolved response_json round-trips losslessly.
+    for query_model in (model, "venice/remapped-model"):
+        logs = cli_runner.invoke(cli, ["logs", "-m", query_model, "--json"])
+        assert logs.exit_code == 0, logs.exception
+        entries = json.loads(logs.stdout)
+        assert len(entries) == 1
+        assert entries[0]["resolved_model"] == "venice/remapped-model"
+        assert entries[0]["response_json"]["venice_parameters"] == default_vp
+
+
+@pytest.mark.parametrize("cls", [VeniceChat, AsyncVeniceChat])
+def test_chat_json_replacements_extend_llm_and_condense(cls):
+    from llm.default_plugins.openai_models import Responses
+    from llm.logs import condense_payload, resolve_payload
+
+    replacements = cls.json_replacements
+    for key, value in Chat.json_replacements.items():
+        assert replacements[key] == value
+    for key, value in Responses.json_replacements.items():
+        assert replacements[key] == value
+
+    # Modified venice_parameters condenses as a merge-base patch and restores cleanly.
+    modified_vp = {
+        **replacements["venice_parameters_0"],
+        "enable_web_search": "on",
+        "include_venice_system_prompt": False,
+    }
+    sample = {**COMPLETION, "venice_parameters": modified_vp}
+    condensed = condense_payload(sample, [], model_replacements=replacements)
+    assert condensed is not None
+    assert '"m.venice_parameters_0"' in condensed
+    assert len(condensed) < len(json.dumps(sample))
+    assert resolve_payload(condensed, [], model_replacements=replacements) == sample
