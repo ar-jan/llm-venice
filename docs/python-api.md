@@ -96,6 +96,7 @@ JSON methods unwrap Venice's `data` envelope and return ordinary typed dictionar
 | `augment_search(query, limit=None, provider=None)` | `AugmentSearchResponse` | Returns `{"query": ..., "results": [...]}`. |
 | `augment_scrape(url)` | `AugmentScrapeResponse` | Returns `{"url": ..., "content": ..., "format": "markdown"}` for an absolute `http`/`https` URL. Sites that block automated access fail with a 400 `VeniceAPIError`, and pages that could not be scraped with a 502. |
 | `augment_parse_text(file, filename=None, response_format="json")` | `AugmentTextParserResponse` or `str` | Extracts a document's text. Returns `{"text": ..., "tokens": ...}`, or the text as a `str` with `response_format="text"`. See [Document text extraction](#document-text-extraction). |
+| `transcribe_audio(file, model=None, filename=None, response_format="json", timestamps=None, language=None)` | `TranscriptionResponse` or `str` | Transcribes an audio file (WAV, FLAC, M4A, AAC, MP4, MP3, OGG, WebM). Defaults `model` to `nvidia/parakeet-tdt-0.6b-v3` when omitted. Returns `{"text": ..., "duration": ..., "timestamps": ...}` for `"json"` or a `str` for `"text"`. |
 | `create_embeddings(model, input, dimensions=None, encoding_format=None)` | `EmbeddingResponse` | Embeds a string, or each string of a list (up to 2048), and returns one embedding per input in `data`, in input order. Not unwrapped, so `usage` is kept. See [Embeddings](#embeddings). |
 
 ### Web search via `augment_search()`
