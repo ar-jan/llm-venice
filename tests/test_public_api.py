@@ -140,7 +140,7 @@ from llm_venice import (
     venice_augment_search_exa, venice_augment_scrape,
 )
 from llm_venice.types import (
-    ModelInfo, Character, CharacterReviewPage, ApiKey, CreatedApiKey,
+    ModelInfo, Character, CharacterReviewPage, ClonedVoice, ApiKey, CreatedApiKey,
     RateLimits, RateLimitLogEntry, BillingBalance, UsageAnalytics, UsageHistoryPage,
     AugmentSearchResponse, AugmentSearchResult, AugmentScrapeResponse,
     AugmentTextParserResponse, EmbeddingResponse, TranscriptionResponse,
@@ -205,6 +205,11 @@ def use(client: VeniceClient) -> None:
         client.transcribe_audio(b"audio", filename="clip.wav", response_format="text"),
         str,
     )
+    assert_type(client.create_voice(b"audio", model="tts-chatterbox-hd"), ClonedVoice)
+    assert_type(
+        client.create_voice(b"audio", model="tts-chatterbox-hd", filename="sample.wav"),
+        ClonedVoice,
+    )
     assert_type(client.upscale_image(b"image"), GeneratedImage)
     assert_type(client.list_image_styles(), list[str])
     assert_type(client.remove_image_background(b"image"), GeneratedImage)
@@ -261,6 +266,7 @@ async def use_async(client: AsyncVeniceClient) -> None:
         TranscriptionResponse,
     )
     assert_type(await client.transcribe_audio(b"audio", response_format="text"), str)
+    assert_type(await client.create_voice(b"audio", model="tts-chatterbox-hd"), ClonedVoice)
     assert_type(await client.augment_search("query"), AugmentSearchResponse)
     assert_type(await client.augment_scrape("https://example.com"), AugmentScrapeResponse)
     assert_type(await client.augment_parse_text(b"%PDF-1.4"), AugmentTextParserResponse)

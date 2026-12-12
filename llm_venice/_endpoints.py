@@ -45,6 +45,7 @@ from .types import (
     ApiKeyModelPrivacy,
     CharacterSortBy,
     CharacterSortOrder,
+    ClonedVoice,
     EmbeddingEncodingFormat,
     EmbeddingResponse,
     ImageOutputFormat,
@@ -947,18 +948,19 @@ TRANSCRIPTION_ACTION = "Transcribing audio"
 # requests that omit `model`, so send it when the caller leaves model=None.
 DEFAULT_TRANSCRIPTION_MODEL = "nvidia/parakeet-tdt-0.6b-v3"
 
-_AUDIO_UPLOAD_EXTENSIONS = {
-    ".wav": "audio/wav",
-    ".wave": "audio/wav",
-    ".flac": "audio/flac",
-    ".m4a": "audio/mp4",
-    ".aac": "audio/aac",
-    ".mp4": "audio/mp4",
-    ".mp3": "audio/mpeg",
-    ".ogg": "audio/ogg",
-    ".oga": "audio/ogg",
-    ".opus": "audio/ogg",
-    ".webm": "audio/webm",
+# Map audio file extension -> (catalog container name, MIME type).
+_AUDIO_UPLOAD_FORMATS = {
+    ".wav": ("wav", "audio/wav"),
+    ".wave": ("wav", "audio/wav"),
+    ".flac": ("flac", "audio/flac"),
+    ".m4a": ("mp4", "audio/mp4"),
+    ".aac": ("aac", "audio/aac"),
+    ".mp4": ("mp4", "audio/mp4"),
+    ".mp3": ("mp3", "audio/mpeg"),
+    ".ogg": ("ogg", "audio/ogg"),
+    ".oga": ("ogg", "audio/ogg"),
+    ".opus": ("ogg", "audio/ogg"),
+    ".webm": ("webm", "audio/webm"),
 }
 
 
@@ -984,11 +986,26 @@ def _sniff_audio(content: bytes) -> tuple[str, str] | None:
     return None
 
 
+def detect_audio_container(filename: str, prefix: bytes = b"") -> str | None:
+    """Return the audio container name (e.g. 'wav', 'mp4', 'ogg') from extension or magic bytes."""
+    dot = filename.rfind(".")
+    ext = filename[dot:].lower() if dot > 0 else ""
+    if ext in _AUDIO_UPLOAD_FORMATS:
+        return _AUDIO_UPLOAD_FORMATS[ext][0]
+    if ext:
+        return ext.lstrip(".")
+    sniffed = _sniff_audio(prefix)
+    if sniffed is not None:
+        return _AUDIO_UPLOAD_FORMATS[sniffed[0]][0]
+    return None
+
+
 def audio_part(filename: str, content: bytes) -> tuple[str, bytes, str]:
     """Label an audio upload for multipart endpoints such as transcription and voice cloning."""
     dot = filename.rfind(".")
     ext = filename[dot:].lower() if dot > 0 else ""
-    content_type = _AUDIO_UPLOAD_EXTENSIONS.get(ext) or mimetypes.guess_type(filename)[0]
+    known = _AUDIO_UPLOAD_FORMATS.get(ext)
+    content_type = known[1] if known is not None else mimetypes.guess_type(filename)[0]
     if content_type is None:
         sniffed = _sniff_audio(content)
         if sniffed is not None:
@@ -1031,6 +1048,19 @@ def parse_transcription(
             raise VeniceResponseError(action, "expected plain text but received JSON")
         return response.text
     return resource(json_object(response, action), TranscriptionResponse, action)
+
+
+VOICE_CLONE_ACTION = "Cloning voice"
+
+
+class VoiceCloneInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model: str = Field(min_length=1, strict=True)
+    filename: str | None = Field(default=None, min_length=1, strict=True)
+
+
+def parse_cloned_voice(response: httpx2.Response) -> ClonedVoice:
+    return resource(json_object(response, VOICE_CLONE_ACTION), ClonedVoice, VOICE_CLONE_ACTION)
 
 
 # The CLI and public methods share these operations; only public methods unwrap data.

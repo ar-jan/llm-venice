@@ -42,6 +42,7 @@ from .types import (
     AugmentSearchResponse,
     Character,
     CharacterReviewPage,
+    ClonedVoice,
     CreatedApiKey,
     EmbeddingEncodingFormat,
     EmbeddingResponse,
@@ -781,6 +782,31 @@ class VeniceClient(_Configuration):
         )
         return ep.parse_transcription(response, options.response_format)
 
+    def create_voice(
+        self,
+        file: FileInput,
+        *,
+        model: str,
+        filename: str | None = None,
+    ) -> ClonedVoice:
+        """Clone a voice from an audio sample and return its ``vv_...`` handle.
+
+        Pass the returned ``id`` as ``SpeechParams(voice=...)`` paired with the same
+        ``model``. ``file`` is a path, bytes or borrowed binary file. Handles expire
+        automatically after the model's retention window.
+        """
+        self._ensure_open()
+        options = ep.VoiceCloneInput(model=model, filename=filename)
+        part = _audio_file(file, options.filename)
+        response = self._send(
+            "POST",
+            "audio/voices",
+            ep.VOICE_CLONE_ACTION,
+            data={"model": options.model},
+            files={"file": part},
+        )
+        return ep.parse_cloned_voice(response)
+
 
 class AsyncVeniceClient(_Configuration):
     """Venice API client. Injected HTTP clients are borrowed and never closed.
@@ -1411,3 +1437,28 @@ class AsyncVeniceClient(_Configuration):
             files={"file": part},
         )
         return ep.parse_transcription(response, options.response_format)
+
+    async def create_voice(
+        self,
+        file: FileInput,
+        *,
+        model: str,
+        filename: str | None = None,
+    ) -> ClonedVoice:
+        """Clone a voice from an audio sample and return its ``vv_...`` handle.
+
+        Pass the returned ``id`` as ``SpeechParams(voice=...)`` paired with the same
+        ``model``. ``file`` is a path, bytes or borrowed binary file. Handles expire
+        automatically after the model's retention window.
+        """
+        self._ensure_open()
+        options = ep.VoiceCloneInput(model=model, filename=filename)
+        part = await async_file_call(_audio_file, file, options.filename)
+        response = await self._send(
+            "POST",
+            "audio/voices",
+            ep.VOICE_CLONE_ACTION,
+            data={"model": options.model},
+            files={"file": part},
+        )
+        return ep.parse_cloned_voice(response)

@@ -21,6 +21,7 @@ from llm_venice.cli.search import create_search_command
 from llm_venice.cli.transcribe import create_transcribe_command
 from llm_venice.cli.tts import create_tts_command
 from llm_venice.cli.upscale import create_upscale_command
+from llm_venice.cli.voices import create_voice_clone_command
 
 
 def create_venice_group():
@@ -61,5 +62,6 @@ def create_venice_group():
     venice.add_command(create_transcribe_command())
     venice.add_command(create_tts_command())
     venice.add_command(create_upscale_command())
+    venice.add_command(create_voice_clone_command())
 
     return venice
