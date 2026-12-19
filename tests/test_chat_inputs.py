@@ -78,13 +78,52 @@ def b64(data):
 
 @pytest.mark.parametrize("is_async", [False, True])
 def test_media_types_follow_the_capabilities(is_async):
-    assert make(is_async).attachment_types == set()
+    assert make(is_async).attachment_types == {"application/pdf"}
+    assert make(is_async, pdf=False).attachment_types == set()
+    no_pdf_vision = make(is_async, vision=True, pdf=False)
+    assert "image/png" in no_pdf_vision.attachment_types
+    assert "application/pdf" not in no_pdf_vision.attachment_types
     audio = make(is_async, audio=True)
-    assert audio.attachment_types == set(AUDIO_FORMATS)
+    assert audio.attachment_types == set(AUDIO_FORMATS) | {"application/pdf"}
     video = make(is_async, video=True, vision=True)
     assert set(VIDEO_TYPES) <= video.attachment_types
     assert not set(AUDIO_FORMATS) & video.attachment_types
     assert "image/png" in video.attachment_types
+    assert "application/pdf" in video.attachment_types
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_non_vision_chat_sends_pdf_as_file_block(
+    is_async, httpx2_mock, mock_venice_api_key, request_json
+):
+    httpx2_mock.add_response(method="POST", url=CHAT_URL, json=completion())
+    pdf_bytes = b"%PDF-1.4\n%test\n"
+    pdf = llm.Attachment(content=pdf_bytes, type="application/pdf")
+    run(make(is_async, vision=False), pdf)
+    text, file_part = sent_content(request_json)
+    assert text == {"type": "text", "text": "describe"}
+    assert file_part == {
+        "type": "file",
+        "file": {
+            "filename": f"{pdf.id()}.pdf",
+            "file_data": f"data:application/pdf;base64,{b64(pdf_bytes)}",
+        },
+    }
+
+
+def test_registration_enables_pdf_on_non_vision_text_models(monkeypatch, tmp_path):
+    monkeypatch.setenv("LLM_USER_PATH", str(tmp_path))
+    (tmp_path / "venice_models.json").write_text(
+        json.dumps([{"id": "plain-text", "type": "text", "model_spec": {"capabilities": {}}}])
+    )
+    monkeypatch.setattr(llm, "get_key", lambda *_, **__: None)
+    models = []
+    register_venice_models(
+        lambda model, async_model=None, aliases=None: models.extend((model, async_model))
+    )
+    assert len(models) == 2
+    for model in models:
+        assert model.attachment_types == {"application/pdf"}
 
 
 def test_registration_reads_video_input(monkeypatch, tmp_path):

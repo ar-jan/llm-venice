@@ -363,6 +363,12 @@ class _VeniceResponsesMixin:
         model.api_base = model.api_base or VENICE_API_BASE
         model.catalog_policy = normalize_policy("text", model.model_spec)
         model.supports_web_search = supports_web_search
+        # Non-vision native OpenAI routes accept PDFs via input_file too; compat
+        # routes are guarded in _build_responses_input, and E2EE is refused.
+        if isinstance(capabilities, dict) and capabilities.get("supportsE2EE") is True:
+            model.attachment_types.discard("application/pdf")
+        else:
+            model.attachment_types.add("application/pdf")
 
     def __str__(self) -> str:
         return f"Venice Responses: {getattr(self, 'model_id')}"

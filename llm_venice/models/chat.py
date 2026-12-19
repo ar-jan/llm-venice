@@ -1022,7 +1022,13 @@ class _VeniceMessages:
         return current_system
 
 
-def _add_media_types(model: Any, video: bool) -> None:
+def _add_media_types(model: Any, video: bool, pdf: bool = True) -> None:
+    # Venice /chat/completions extracts PDFs server-side to text, independent of
+    # vision; llm's _Shared.__init__ ties application/pdf to vision=True.
+    if pdf:
+        model.attachment_types.add("application/pdf")
+    else:
+        model.attachment_types.discard("application/pdf")
     # llm enables WAV and MP3 for audio models; Venice also takes these formats.
     if "audio/wav" in model.attachment_types:
         model.attachment_types.update(AUDIO_FORMATS)
@@ -1063,6 +1069,7 @@ class VeniceChat(_VeniceMessages, CatalogOptionsMixin, Chat):
         supports_web_search: bool = False,
         supports_x_search: bool = False,
         video: bool = False,
+        pdf: bool = True,
         model_spec=None,
         **kwargs,
     ):
@@ -1079,7 +1086,7 @@ class VeniceChat(_VeniceMessages, CatalogOptionsMixin, Chat):
         self.catalog_policy = normalize_policy("text", self.model_spec)
         self.supports_web_search = supports_web_search
         self.supports_x_search = supports_x_search
-        _add_media_types(self, video)
+        _add_media_types(self, video, pdf=pdf)
 
     def __str__(self):  # type: ignore[invalid-argument-type]
         return f"Venice Chat: {self.model_id}"
@@ -1164,6 +1171,7 @@ class AsyncVeniceChat(_VeniceMessages, CatalogOptionsMixin, AsyncChat):
         supports_web_search: bool = False,
         supports_x_search: bool = False,
         video: bool = False,
+        pdf: bool = True,
         model_spec=None,
         **kwargs,
     ):
@@ -1180,7 +1188,7 @@ class AsyncVeniceChat(_VeniceMessages, CatalogOptionsMixin, AsyncChat):
         self.catalog_policy = normalize_policy("text", self.model_spec)
         self.supports_web_search = supports_web_search
         self.supports_x_search = supports_x_search
-        _add_media_types(self, video)
+        _add_media_types(self, video, pdf=pdf)
 
     def __str__(self):  # type: ignore[invalid-argument-type]
         return f"Venice Chat: {self.model_id}"
