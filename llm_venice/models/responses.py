@@ -11,28 +11,30 @@ to these models instead.
 
 from contextvars import ContextVar
 import copy
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import AsyncGenerator, Generator, Mapping, Sequence
 from itertools import islice
 from types import SimpleNamespace
-from typing import Any, ClassVar, Dict, List, Optional
+from typing import Any, ClassVar, Dict, List, Optional, cast
 
 import llm
 from llm.default_plugins.openai_models import AsyncResponses, Responses
+from llm.parts import StreamEvent
 
 from llm_venice._options import CatalogOptionsMixin, normalize_policy
 from llm_venice.constants import VENICE_API_BASE
-from ._common import initialize_model, model_error_boundary, warn_deprecated
-from .chat import (
-    _VENICE_RESPONSES_JSON_REPLACEMENTS,
-    VeniceChat,
-    VeniceWebSearch,
-    _check_attachment_limits,
-    _make_json_schema_strict,
-    _openai_client,
-    _set_resolved_model,
-    _split_server_side_tools,
-    _wire_value,
+from ._common import (
+    VENICE_RESPONSES_JSON_REPLACEMENTS,
+    check_attachment_limits,
+    initialize_model,
+    make_json_schema_strict,
+    model_error_boundary,
+    openai_client,
+    set_resolved_model,
+    split_server_side_tools,
+    warn_deprecated,
+    wire_value,
 )
+from .chat import VeniceChat, VeniceWebSearch
 
 MODE_HEADER = "x-venice-responses-mode"
 # Response headers that say how Venice served the request.
@@ -92,6 +94,14 @@ class _LlmOptions(llm.Options):
     json_object: Optional[bool] = None
 
 
+def _as_dict(value: object) -> dict[str, object] | None:
+    return cast(dict[str, object], value) if isinstance(value, dict) else None
+
+
+def _as_mapping(value: object) -> Mapping[str, object] | None:
+    return cast(Mapping[str, object], value) if isinstance(value, Mapping) else None
+
+
 def _check_options(model: Any, options: Any) -> None:
     # A chat-only flag set to False asks for nothing, so it is not refused.
     unsupported = [
@@ -104,8 +114,8 @@ def _check_options(model: Any, options: Any) -> None:
             f"The Venice Responses API does not take {', '.join(unsupported)}; "
             "leave them out, or use Chat Completions without responses_api"
         )
-    capabilities = model.model_spec.get("capabilities") or {}
-    if isinstance(capabilities, dict) and capabilities.get("supportsE2EE") is True:
+    capabilities = _as_mapping(model.model_spec.get("capabilities")) or {}
+    if capabilities.get("supportsE2EE") is True:
         raise llm.ModelError(
             f"{model.model_id} is an E2EE model, which the Venice Responses API does not "
             "serve; use Chat Completions without responses_api"
@@ -144,29 +154,31 @@ def _venice_parameters(model: Any, options: Any, server_side_tools: List[Any]) -
     return venice_parameters
 
 
-def _check_request(model: Any, prompt: Any) -> None:
+def _check_request(model: Any, prompt: llm.Prompt) -> None:
     """Refuse a prompt /responses cannot serve, before llm reads any attachment."""
     options = prompt.options
     with model_error_boundary():
         model.Options.model_validate(options.model_dump())
     _check_options(model, options)
-    _venice_parameters(model, options, _split_server_side_tools(prompt)[1])
-    if isinstance(prompt.schema, dict):
-        _make_json_schema_strict(copy.deepcopy(prompt.schema))
+    _venice_parameters(model, options, split_server_side_tools(prompt)[1])
+    schema = _as_dict(getattr(prompt, "schema"))
+    if schema is not None:
+        make_json_schema_strict(copy.deepcopy(schema))
 
 
-def _strict_schema_format(text: Dict[str, Any]) -> Dict[str, Any]:
+def _strict_schema_format(text: dict[str, object]) -> dict[str, object]:
     """Send --schema in strict mode with closed objects, as Chat Completions does.
 
     llm sends ``strict: False`` and the schema as given; Venice requires strict
     mode. The schema is copied so the caller's prompt.schema is never mutated.
     """
-    text_format = text.get("format")
-    if not isinstance(text_format, dict) or text_format.get("type") != "json_schema":
+    text_format = _as_dict(text.get("format"))
+    if text_format is None or text_format.get("type") != "json_schema":
         return text
     text_format = {**text_format, "strict": True}
-    if isinstance(text_format.get("schema"), dict):
-        text_format["schema"] = _make_json_schema_strict(copy.deepcopy(text_format["schema"]))
+    schema = _as_dict(text_format.get("schema"))
+    if schema is not None:
+        text_format["schema"] = make_json_schema_strict(copy.deepcopy(schema))
     return {**text, "format": text_format}
 
 
@@ -190,7 +202,7 @@ def _venice_kwargs(
     for name in _TOP_LEVEL_OPTIONS:
         value = getattr(options, name, None)
         if value is not None:
-            extra_body[name] = _wire_value(name, value)
+            extra_body[name] = wire_value(name, value)
 
     venice_parameters = _venice_parameters(model, options, server_side_tools)
     if venice_parameters:
@@ -231,19 +243,20 @@ def _summary_parts(item: Any) -> None:
     summary: Any = getattr(item, "summary", None)
     if getattr(item, "type", None) != "reasoning" or not isinstance(summary, list):
         return
-    if any(isinstance(part, str) for part in summary):
+    parts = cast(Sequence[object], summary)
+    if any(isinstance(part, str) for part in parts):
         from openai.types.responses.response_reasoning_item import Summary
 
         item.summary = [
             Summary(type="summary_text", text=part) if isinstance(part, str) else part
-            for part in summary
+            for part in parts
         ]
 
 
 def _normalize_response(response: Any) -> Any:
     if getattr(response, "status", None) == "failed":
         raise llm.ModelError(_failure(getattr(response, "error", None)))
-    for item in getattr(response, "output", None) or []:
+    for item in getattr(response, "output", None) or ():
         _summary_parts(item)
     return response
 
@@ -323,7 +336,7 @@ def _adapt_client(client: Any, *, async_: bool) -> Any:
     return client
 
 
-def _add_headers(response: Any, headers: Dict[str, str]) -> None:
+def _add_headers(response: llm.Response | llm.AsyncResponse, headers: Dict[str, str]) -> None:
     """Record how Venice served the request (its lane, and why compat) in response_json."""
     if headers and isinstance(response.response_json, dict):
         response.response_json = {**response.response_json, "venice_headers": headers}
@@ -338,8 +351,8 @@ class _VeniceResponsesMixin:
     model_spec: dict[str, Any]
     # NEVER remove or change an existing entry - only ever append new ones.
     json_replacements: ClassVar[dict[str, Any]] = {
-        **Responses.json_replacements,
-        **_VENICE_RESPONSES_JSON_REPLACEMENTS,
+        **cast(dict[str, object], getattr(Responses, "json_replacements")),
+        **VENICE_RESPONSES_JSON_REPLACEMENTS,
     }
 
     def __init__(
@@ -347,25 +360,25 @@ class _VeniceResponsesMixin:
         model_id: str,
         *args: Any,
         supports_web_search: bool = False,
-        model_spec: Any = None,
+        model_spec: Mapping[str, object] | None = None,
         **kwargs: Any,
     ) -> None:
-        capabilities = (model_spec or {}).get("capabilities") or {}
-        if isinstance(capabilities, dict):
-            # llm asks for reasoning summaries and encrypted reasoning only for reasoning models.
-            kwargs.setdefault("reasoning", capabilities.get("supportsReasoning") is True)
+        spec_dict = dict(model_spec or {})
+        capabilities = _as_mapping(spec_dict.get("capabilities")) or {}
+        # llm asks for reasoning summaries and encrypted reasoning only for reasoning models.
+        kwargs.setdefault("reasoning", capabilities.get("supportsReasoning") is True)
         super().__init__(model_id, *args, **kwargs)  # type: ignore[call-arg]
         model: Any = self
         # llm's Responses.__init__ assigns its OpenAI Options class to the instance.
         vars(self).pop("Options", None)
-        initialize_model(self, model.model_id, model.model_name, model_spec)
+        initialize_model(self, model.model_id, model.model_name, spec_dict)
         # Without a base URL the OpenAI SDK would send the Venice key to OpenAI.
         model.api_base = model.api_base or VENICE_API_BASE
         model.catalog_policy = normalize_policy("text", model.model_spec)
         model.supports_web_search = supports_web_search
         # Non-vision native OpenAI routes accept PDFs via input_file too; compat
         # routes are guarded in _build_responses_input, and E2EE is refused.
-        if isinstance(capabilities, dict) and capabilities.get("supportsE2EE") is True:
+        if capabilities.get("supportsE2EE") is True:
             model.attachment_types.discard("application/pdf")
         else:
             model.attachment_types.add("application/pdf")
@@ -377,10 +390,12 @@ class _VeniceResponsesMixin:
     def supported_server_side_tools(self) -> tuple[type[llm.ServerSideTool], ...]:
         return (VeniceWebSearch,) if self.supports_web_search else ()
 
-    def get_client(self, key: Any, *, async_: bool = False) -> Any:
-        return _adapt_client(_openai_client(self, key, async_=async_), async_=async_)  # type: ignore[arg-type]
+    def get_client(self, key: str | None, *, async_: bool = False) -> Any:
+        return _adapt_client(openai_client(self, key, async_=async_), async_=async_)
 
-    def _build_responses_input(self, prompt, image_detail=None):
+    def _build_responses_input(
+        self, prompt: llm.Prompt, image_detail: str | None = None
+    ) -> tuple[list[dict[str, object]], str | None]:
         from llm.parts import AttachmentPart
 
         # llm builds the input first, so refuse unservable requests before any
@@ -408,21 +423,24 @@ class _VeniceResponsesMixin:
                             f"The Venice Responses API does not support {mime!r} attachments; "
                             "use Chat Completions without responses_api"
                         )
-        _check_attachment_limits(self, prompt)
+        check_attachment_limits(self, prompt)
         return super()._build_responses_input(prompt, image_detail=image_detail)  # type: ignore[misc]
 
     def _finalize_responses_kwargs(
-        self, prompt: Any, stream: bool, instructions: Optional[str] = None
+        self, prompt: llm.Prompt, stream: bool, instructions: Optional[str] = None
     ) -> Dict[str, Any]:
         warn_deprecated(self)
         options = prompt.options
         # _build_responses_input, which llm runs first, has checked the request.
-        plain, server_side_tools = _split_server_side_tools(prompt)
+        plain, server_side_tools = split_server_side_tools(prompt)
         plain = copy.copy(plain)
         plain.options = _LlmOptions.model_validate(
             {name: getattr(options, name, None) for name in _LlmOptions.model_fields}
         )
-        kwargs = super()._finalize_responses_kwargs(plain, stream, instructions)  # type: ignore[misc]
+        kwargs = cast(
+            dict[str, Any],
+            super()._finalize_responses_kwargs(plain, stream, instructions),  # type: ignore[misc]
+        )
         return _venice_kwargs(self, options, server_side_tools, kwargs)
 
 
@@ -432,9 +450,20 @@ class VeniceResponses(_VeniceResponsesMixin, CatalogOptionsMixin, Responses):  #
     # The chat options, so a chat model can hand its prompt over unchanged.
     Options = VeniceChat.Options  # type: ignore[reportIncompatibleVariableOverride]
 
-    def execute(self, prompt, stream, response, conversation=None, key=None):
+    def execute(
+        self,
+        prompt: llm.Prompt,
+        stream: bool,
+        response: llm.Response,
+        conversation: llm.Conversation | None = None,
+        key: str | None = None,
+    ) -> Generator[str | StreamEvent, None, None]:
         """Run llm's Responses execution, recording Venice's routing headers."""
-        events: Any = super().execute(prompt, stream, response, conversation, key)
+        # llm annotates this as Iterator, but its implementation is a generator.
+        events = cast(
+            Generator[str | StreamEvent, None, None],
+            super().execute(prompt, stream, response, conversation, key),
+        )
         headers: Dict[str, str] = {}
         try:
             token = _captured_headers.set(headers)
@@ -447,7 +476,7 @@ class VeniceResponses(_VeniceResponsesMixin, CatalogOptionsMixin, Responses):  #
         finally:
             events.close()
         _add_headers(response, headers)
-        _set_resolved_model(self, response)
+        set_resolved_model(self, response)
 
 
 class AsyncVeniceResponses(_VeniceResponsesMixin, CatalogOptionsMixin, AsyncResponses):  # type: ignore[reportIncompatibleMethodOverride]
@@ -455,12 +484,19 @@ class AsyncVeniceResponses(_VeniceResponsesMixin, CatalogOptionsMixin, AsyncResp
 
     Options = VeniceResponses.Options  # type: ignore[reportIncompatibleVariableOverride]
 
-    async def execute(self, prompt, stream, response, conversation=None, key=None):
+    async def execute(
+        self,
+        prompt: llm.Prompt,
+        stream: bool,
+        response: llm.AsyncResponse,
+        conversation: llm.AsyncConversation | None = None,
+        key: str | None = None,
+    ) -> AsyncGenerator[str | StreamEvent, None]:
         """Run llm's Responses execution, recording Venice's routing headers."""
-        events: Any = super().execute(prompt, stream, response, conversation, key)
+        events = super().execute(prompt, stream, response, conversation, key)
         headers: Dict[str, str] = {}
         try:
-            first: List[Any] = []
+            first: list[str | StreamEvent] = []
             token = _captured_headers.set(headers)
             try:
                 async for event in events:
@@ -475,4 +511,4 @@ class AsyncVeniceResponses(_VeniceResponsesMixin, CatalogOptionsMixin, AsyncResp
         finally:
             await events.aclose()
         _add_headers(response, headers)
-        _set_resolved_model(self, response)
+        set_resolved_model(self, response)

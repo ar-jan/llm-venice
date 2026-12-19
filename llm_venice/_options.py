@@ -1,5 +1,6 @@
 """Normalize catalog constraints once and lazily specialize adapter Options."""
 
+from collections.abc import Mapping
 from copy import deepcopy
 from functools import lru_cache
 import json
@@ -59,8 +60,8 @@ def parse_json_object(value: Any, name: str) -> Any:
     return cast(dict[str, Any], parsed)
 
 
-def _object(value: Any) -> dict[str, Any]:
-    return cast(dict[str, Any], value) if isinstance(value, dict) else {}
+def _object(value: Any) -> Mapping[str, Any]:
+    return cast(Mapping[str, Any], value) if isinstance(value, Mapping) else {}
 
 
 def _choices(value: Any) -> list[str] | None:
@@ -121,7 +122,9 @@ def normalize_policy(kind: str, spec: Any, image_constraints: Any = None) -> dic
                 ):
                     continue
                 fields[name] = {"choices": values}
-        if constraints.get("supportsTransparentBackground") is False:
+        # Venice omits supportsTransparentBackground for non-supporting models rather
+        # than sending false, so absence inside populated constraints means unsupported.
+        if constraints and constraints.get("supportsTransparentBackground") is not True:
             fields["transparent_background"] = {"choices": [False]}
         policy["text_limit"] = _positive_int(constraints.get("promptCharacterLimit"))
     elif kind == "tts":

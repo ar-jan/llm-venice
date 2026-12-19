@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from types import MappingProxyType
 from unittest.mock import MagicMock
 from typing import Any
 
@@ -88,6 +89,30 @@ def test_supported_boolean_option_accepts_both_values(cls):
             is expected
         )
     assert opts.model_validate({}).transparent_background is None
+
+
+@pytest.mark.parametrize("cls", [VeniceImage, AsyncVeniceImage])
+def test_omitted_transparent_background_follows_constraints_presence(cls):
+    """Populated constraints omitting supportsTransparentBackground reject True; empty stays unknown."""
+    populated = cls("m", image_constraints={"aspectRatios": ["1:1"]}).Options
+    assert (
+        populated.model_validate({"transparent_background": False}).transparent_background is False
+    )
+    with pytest.raises(ValidationError, match="one of"):
+        populated.model_validate({"transparent_background": True})
+
+    for empty_spec in ({}, {"constraints": {}}, {"constraints": None}):
+        unknown = cls("m", model_spec=empty_spec).Options
+        assert (
+            unknown.model_validate({"transparent_background": True}).transparent_background is True
+        )
+
+    readonly = cls(
+        "m",
+        model_spec=MappingProxyType({"constraints": MappingProxyType({"aspectRatios": ["1:1"]})}),
+    ).Options
+    with pytest.raises(ValidationError, match="one of"):
+        readonly.model_validate({"transparent_background": True})
 
 
 @pytest.mark.parametrize("is_async", [False, True])

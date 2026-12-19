@@ -659,3 +659,126 @@ def test_cli_multi_edit_checks_catalog_and_inputs(
     assert "not a valid http or https URL" in result.output
     assert "--image-urls" not in result.output
     assert not httpx2_mock.get_requests()
+
+
+@pytest.mark.parametrize(
+    "cls,reserved",
+    [
+        (ImageEditInput, "image"),
+        (ImageEditInput, "images"),
+        (ImageEditInput, "model"),
+        (ImageEditInput, "modelId"),
+        (ImageEditInput, "prompt"),
+        (ImageEditInput, "aspect_ratio"),
+        (ImageEditInput, "extra_body"),
+        (MultiImageEditInput, "quality"),
+        (MultiImageEditInput, "images"),
+        (MultiImageEditInput, "modelId"),
+    ],
+)
+def test_edit_extra_body_rejects_reserved_fields(cls, reserved):
+    with pytest.raises(ValidationError, match="extra_body conflicts with reserved fields"):
+        cls(prompt="p", extra_body={reserved: "x"})
+
+
+@pytest.mark.parametrize(
+    "bad_extra",
+    [
+        {"x": float("nan")},
+        {"x": float("inf")},
+        {"nested": {"x": float("-inf")}},
+        {"x": object()},
+    ],
+)
+def test_edit_extra_body_rejects_non_json_values(bad_extra):
+    with pytest.raises(ValidationError, match="JSON-compatible"):
+        ImageEditInput(prompt="p", extra_body=bad_extra)
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_edit_image_extra_body_json_and_multipart(
+    is_async, httpx2_mock, request_json, multipart_parts
+):
+    extra = {
+        "seed": 42,
+        "future_flag": True,
+        "nested": {"k": [1, 2]},
+        "pair": (1, 2),
+        "nullable": None,
+    }
+    # JSON request (URL image) keeps explicit None and nested values verbatim.
+    respond(httpx2_mock, url=EDIT_URL)
+    invoke(is_async, "edit_image", IMAGE_URL, "recolor", model="m", extra_body=extra)
+    assert request_json() == {
+        "image": IMAGE_URL,
+        "model": "m",
+        "prompt": "recolor",
+        "seed": 42,
+        "future_flag": True,
+        "nested": {"k": [1, 2]},
+        "pair": [1, 2],
+        "nullable": None,
+    }
+    # Multipart request (local bytes) encodes booleans and JSON-encodes containers; omits None.
+    respond(httpx2_mock, url=EDIT_URL)
+    invoke(is_async, "edit_image", PNG, "recolor", model="m", extra_body=extra)
+    parts = multipart_parts()
+    fields = {name: value[0][2] for name, value in parts.items() if name != "image"}
+    assert fields == {
+        "model": b"m",
+        "prompt": b"recolor",
+        "seed": b"42",
+        "future_flag": b"true",
+        "nested": b'{"k": [1, 2]}',
+        "pair": b"[1, 2]",
+    }
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_multi_edit_image_extra_body_json_and_multipart(
+    is_async, httpx2_mock, request_json, multipart_parts
+):
+    extra = {"seed": 7, "tags": ["a", "b"], "nullable": None}
+    respond(httpx2_mock, url=MULTI_URL)
+    invoke(is_async, "multi_edit_image", [IMAGE_URL, PNG], "combine", model="m", extra_body=extra)
+    payload = request_json()
+    assert payload["modelId"] == "m"
+    assert payload["seed"] == 7
+    assert payload["tags"] == ["a", "b"]
+    assert payload["nullable"] is None
+    assert "extra_body" not in payload
+
+    respond(httpx2_mock, url=MULTI_URL)
+    invoke(is_async, "multi_edit_image", [PNG, JPEG], "combine", model="m", extra_body=extra)
+    parts = multipart_parts()
+    fields = {name: value[0][2] for name, value in parts.items() if name != "images"}
+    assert fields == {
+        "modelId": b"m",
+        "prompt": b"combine",
+        "seed": b"7",
+        "tags": b'["a", "b"]',
+    }
+
+
+def test_cli_edit_transparent_background_semantics(
+    cli_runner, httpx2_mock, mock_venice_api_key, photo, hermetic_venice_catalog
+):
+    """Empty/missing constraints stay unknown; populated constraints omitting the key reject."""
+    hermetic_venice_catalog(
+        [
+            *CATALOG,
+            {"id": "empty-constraints", "type": "inpaint", "model_spec": {"constraints": {}}},
+            {"id": "no-constraints", "type": "inpaint", "model_spec": {}},
+        ]
+    )
+    # edit-model has populated constraints omitting supportsTransparentBackground -> rejected.
+    rejected = edit_cli(cli_runner, photo, "p", "-m", "edit-model", "--transparent-background")
+    assert rejected.exit_code == 2
+    assert "edit-model does not support transparent backgrounds" in rejected.output
+    assert not httpx2_mock.get_requests()
+
+    # Empty or missing constraints stay unknown and pass through to Venice.
+    for model_id in ("empty-constraints", "no-constraints"):
+        respond(httpx2_mock)
+        result = edit_cli(cli_runner, photo, "p", "-m", model_id, "--transparent-background")
+        assert result.exit_code == 0, result.output
