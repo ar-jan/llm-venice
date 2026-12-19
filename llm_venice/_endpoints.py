@@ -788,7 +788,7 @@ class ImageEditInput(BaseModel):
     enhance_prompt: bool | None = Field(default=None, strict=True)
     disable_prompt_optimization_thinking: bool | None = Field(default=None, strict=True)
     anon_user_id: AnonUserId | None = None
-    extra_body: dict[str, Any] | None = None
+    extra_body: dict[str, object] | None = None
 
     @model_validator(mode="after")
     def _transparent_format(self) -> Self:

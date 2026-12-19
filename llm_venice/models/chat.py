@@ -28,6 +28,9 @@ from llm_venice.params import ANON_USER_ID_DESCRIPTION, AnonUserId
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from typing_extensions import Self
 
+if TYPE_CHECKING:
+    import openai
+
 # Request keys set by llm or this plugin outside of Options; extra_body must not
 # override them, because the OpenAI SDK merges extra_body over the request body.
 _RESERVED_REQUEST_KEYS = {
@@ -383,7 +386,7 @@ class VeniceXSearch(llm.ServerSideTool):
         return {"enable_x_search": True}
 
 
-def _split_server_side_tools(prompt: Any) -> tuple[Any, List[Any]]:
+def _split_server_side_tools(prompt: llm.Prompt) -> tuple[llm.Prompt, list[llm.ServerSideTool]]:
     """Split server-side tools out of a prompt so only function tools are sent.
 
     llm only calls ``prepare_request()`` for Responses-API models, so Venice
@@ -417,7 +420,7 @@ def _apply_server_side_tools(kwargs: Dict, server_side_tools: List) -> Dict:
     return kwargs
 
 
-def _make_json_schema_strict(schema: Dict[str, Any], path: str = "$") -> Dict[str, Any]:
+def _make_json_schema_strict(schema: dict[str, object], path: str = "$") -> dict[str, object]:
     """Recursively set ``additionalProperties: false`` on every object schema.
 
     Venice (like OpenAI strict mode) requires every object in a JSON schema to
@@ -763,7 +766,9 @@ def _add_replay_fields(entry: Dict[str, Any], message: Any, model_name: str) -> 
             call["thought_signature"] = signature
 
 
-def _openai_client(model: Union[Chat, AsyncChat], key: Any, *, async_: bool) -> Any:
+def _openai_client(
+    model: Union[Chat, AsyncChat], key: str | None, *, async_: bool
+) -> "openai.OpenAI | openai.AsyncOpenAI":
     """Build the SDK client, using Venice's logging setting instead of llm's."""
     # Deferred like in llm (0.38+): importing openai at plugin load would slow
     # down every llm command, including ones that never use a Venice model.

@@ -1,6 +1,6 @@
 """JSON resources; wire timestamps and unknown JSON fields are preserved."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, Literal
 from typing_extensions import Required, TypedDict
@@ -51,7 +51,7 @@ class ImageEditOptions(TypedDict, total=False):
     enhance_prompt: bool
     disable_prompt_optimization_thinking: bool
     anon_user_id: str
-    extra_body: dict[str, Any]
+    extra_body: Mapping[str, object]
 
 
 ImageQuality = Literal["low", "medium", "high"]

@@ -127,6 +127,8 @@ def test_installed_wheel_consumer_types(installed_wheel):
     (work / "pyrightconfig.json").write_text(json.dumps(config))
     (work / "consumer.py").write_text("""from pathlib import Path
 from typing_extensions import assert_type
+import llm
+from llm.parts import StreamEvent
 from llm_venice import (
     VeniceClient, AsyncVeniceClient, ImageParams, SpeechParams,
     ImageResult, ImageEditResult, GeneratedImage, ModelDeprecation,
@@ -266,6 +268,12 @@ async def use_async(client: AsyncVeniceClient) -> None:
             assert_type(chunk, bytes)
     async with AsyncVeniceClient(key="key") as owned:
         assert_type(owned, AsyncVeniceClient)
+
+async def check_events(prompt: llm.Prompt, response: llm.Response, async_response: llm.AsyncResponse) -> None:
+    for event in VeniceResponses("model").execute(prompt, True, response):
+        assert_type(event, str | StreamEvent)
+    async for event in AsyncVeniceResponses("model").execute(prompt, True, async_response):
+        assert_type(event, str | StreamEvent)
 
 def exported_symbols() -> tuple[
     type[VeniceError],

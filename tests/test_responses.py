@@ -4,7 +4,7 @@ import asyncio
 import json
 import re
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 import llm
@@ -236,6 +236,11 @@ def test_web_search_tool_becomes_venice_parameters(httpx2_mock, mock_venice_api_
         ),
         (
             {"model_spec": {"capabilities": {"supportsE2EE": True}}},
+            {},
+            "E2EE model, which the Venice Responses API does not serve",
+        ),
+        (
+            {"model_spec": MappingProxyType({"capabilities": {"supportsE2EE": True}})},
             {},
             "E2EE model, which the Venice Responses API does not serve",
         ),
