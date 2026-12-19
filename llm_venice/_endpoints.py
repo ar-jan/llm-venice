@@ -841,7 +841,10 @@ def data_url(file: tuple[str, bytes] | tuple[str, bytes, str]) -> str:
 
 
 def form_fields(body: dict[str, Any]) -> dict[str, str]:
-    """Encode JSON fields as multipart form values, with booleans as true/false."""
+    """Encode JSON fields as multipart form values.
+
+    Omits None values, formats booleans as true/false, and JSON-encodes containers.
+    """
     fields: dict[str, str] = {}
     for key, value in body.items():
         if value is None:

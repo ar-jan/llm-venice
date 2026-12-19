@@ -1,5 +1,6 @@
 """Normalize catalog constraints once and lazily specialize adapter Options."""
 
+from collections.abc import Mapping
 from copy import deepcopy
 from functools import lru_cache
 import json
@@ -59,8 +60,8 @@ def parse_json_object(value: Any, name: str) -> Any:
     return cast(dict[str, Any], parsed)
 
 
-def _object(value: Any) -> dict[str, Any]:
-    return cast(dict[str, Any], value) if isinstance(value, dict) else {}
+def _object(value: Any) -> Mapping[str, Any]:
+    return cast(Mapping[str, Any], value) if isinstance(value, Mapping) else {}
 
 
 def _choices(value: Any) -> list[str] | None:

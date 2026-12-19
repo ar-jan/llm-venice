@@ -9,10 +9,20 @@ from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Dict, List, Literal,
 
 import llm
 from llm.utils import remove_dict_none_values
-from llm_venice import _logging
 from llm_venice._options import CatalogOptionsMixin, normalize_policy, parse_json_object
-from ._common import model_error_boundary
-from ._common import initialize_model, normalize_model_id, warn_deprecated
+from ._common import (
+    VENICE_RESPONSES_JSON_REPLACEMENTS,
+    check_attachment_limits,
+    initialize_model,
+    make_json_schema_strict,
+    model_error_boundary,
+    normalize_model_id,
+    openai_client,
+    set_resolved_model,
+    split_server_side_tools,
+    warn_deprecated,
+    wire_value,
+)
 from llm.default_plugins.openai_models import (
     AsyncChat,
     Chat,
@@ -27,9 +37,6 @@ from llm_venice.constants import (
 from llm_venice.params import ANON_USER_ID_DESCRIPTION, AnonUserId
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from typing_extensions import Self
-
-if TYPE_CHECKING:
-    import openai
 
 # Request keys set by llm or this plugin outside of Options; extra_body must not
 # override them, because the OpenAI SDK merges extra_body over the request body.
@@ -386,22 +393,6 @@ class VeniceXSearch(llm.ServerSideTool):
         return {"enable_x_search": True}
 
 
-def _split_server_side_tools(prompt: llm.Prompt) -> tuple[llm.Prompt, list[llm.ServerSideTool]]:
-    """Split server-side tools out of a prompt so only function tools are sent.
-
-    llm only calls ``prepare_request()`` for Responses-API models, so Venice
-    applies server-side tool configuration in ``build_kwargs`` instead.
-    """
-    server_side_tools = [tool for tool in prompt.tools if isinstance(tool, llm.ServerSideTool)]
-    if not server_side_tools:
-        return prompt, []
-    prompt_without_server_side_tools = copy.copy(prompt)
-    prompt_without_server_side_tools.tools = [
-        tool for tool in prompt.tools if not isinstance(tool, llm.ServerSideTool)
-    ]
-    return prompt_without_server_side_tools, server_side_tools
-
-
 def _apply_server_side_tools(kwargs: Dict, server_side_tools: List) -> Dict:
     """Expose server-side tool configuration as Venice request parameters.
 
@@ -420,72 +411,6 @@ def _apply_server_side_tools(kwargs: Dict, server_side_tools: List) -> Dict:
     return kwargs
 
 
-def _make_json_schema_strict(schema: dict[str, object], path: str = "$") -> dict[str, object]:
-    """Recursively set ``additionalProperties: false`` on every object schema.
-
-    Venice (like OpenAI strict mode) requires every object in a JSON schema to
-    disallow additional properties, including nested objects, objects in arrays
-    and objects under ``$defs``.
-
-    Strict mode cannot express a map with arbitrary keys (such as a Pydantic
-    ``dict[str, int]`` field). Closing it would silently change its meaning to
-    "always empty", so such a schema raises ``llm.ModelError`` instead.
-    """
-    if schema.get("patternProperties") == {}:
-        # Matches no keys, so it adds nothing once the object is closed.
-        del schema["patternProperties"]
-    if (
-        "patternProperties" in schema
-        or schema.get("additionalProperties", False) is not False
-        or schema.get("unevaluatedProperties", False) is not False
-    ):
-        raise llm.ModelError(
-            "Venice structured output uses strict JSON schema mode, which cannot "
-            f"express an object with arbitrary keys at {path}. Declare fixed "
-            "properties, or use a list of key/value objects instead of a dict."
-        )
-
-    schema_maps = ("properties", "$defs", "definitions", "dependentSchemas")
-    schema_lists = ("anyOf", "oneOf", "allOf", "prefixItems")
-    schema_values = ("items", "not", "contains", "if", "then", "else", "propertyNames")
-
-    for key in schema_maps:
-        subschemas = schema.get(key)
-        if isinstance(subschemas, dict):
-            for name, subschema in subschemas.items():
-                if isinstance(subschema, dict):
-                    _make_json_schema_strict(subschema, f"{path}.{key}.{name}")
-
-    for key in schema_lists:
-        subschemas = schema.get(key)
-        if isinstance(subschemas, list):
-            for index, subschema in enumerate(subschemas):
-                if isinstance(subschema, dict):
-                    _make_json_schema_strict(subschema, f"{path}.{key}[{index}]")
-
-    for key in schema_values:
-        subschema = schema.get(key)
-        if isinstance(subschema, dict):
-            _make_json_schema_strict(subschema, f"{path}.{key}")
-
-    schema_type = schema.get("type")
-    if (
-        schema_type == "object"
-        or (isinstance(schema_type, list) and "object" in schema_type)
-        or (schema_type is None and "properties" in schema)
-    ):
-        schema["additionalProperties"] = False
-
-    return schema
-
-
-def _wire_value(name: str, value: Any) -> Any:
-    """The request-body form of an option value."""
-    if name == "fallbacks":
-        return [{"model": model} for model in value]
-    return value
-
-
 def _build_venice_kwargs(
     model_id: str, supports_web_search: bool, supports_x_search: bool, kwargs: Dict
 ) -> Dict:
@@ -496,14 +421,14 @@ def _build_venice_kwargs(
         json_schema = kwargs["response_format"]["json_schema"]
         json_schema["strict"] = True
         if isinstance(json_schema.get("schema"), dict):
-            json_schema["schema"] = _make_json_schema_strict(copy.deepcopy(json_schema["schema"]))
+            json_schema["schema"] = make_json_schema_strict(copy.deepcopy(json_schema["schema"]))
 
     # Move non-openai-compatible generation parameters into extra_body
     non_openai_compatible_params = {}
 
     for param in NON_OPENAI_COMPATIBLE_PARAMS:
         if param in kwargs:
-            non_openai_compatible_params[param] = _wire_value(param, kwargs.pop(param))
+            non_openai_compatible_params[param] = wire_value(param, kwargs.pop(param))
 
     venice_parameters = {}
     for key in VENICE_PARAMETERS:
@@ -766,26 +691,6 @@ def _add_replay_fields(entry: Dict[str, Any], message: Any, model_name: str) -> 
             call["thought_signature"] = signature
 
 
-def _openai_client(
-    model: Union[Chat, AsyncChat], key: str | None, *, async_: bool
-) -> "openai.OpenAI | openai.AsyncOpenAI":
-    """Build the SDK client, using Venice's logging setting instead of llm's."""
-    # Deferred like in llm (0.38+): importing openai at plugin load would slow
-    # down every llm command, including ones that never use a Venice model.
-    import openai
-
-    kwargs: Dict[str, Any] = {"api_key": model.get_key(key)}
-    if model.api_base:
-        kwargs["base_url"] = model.api_base
-    if model.headers:
-        kwargs["default_headers"] = model.headers
-    if _logging.enabled():
-        kwargs["http_client"] = (
-            _logging.async_chat_http_client() if async_ else _logging.chat_http_client()
-        )
-    return openai.AsyncOpenAI(**kwargs) if async_ else openai.OpenAI(**kwargs)
-
-
 # Swagger's input_audio formats, keyed by the MIME types llm detects for them.
 # PCM has no MIME type to detect, so it is not offered.
 AUDIO_FORMATS = {
@@ -863,51 +768,6 @@ def _mark_cache_breakpoints(messages: List[Dict[str, Any]], ttl: str) -> None:
             entry["cache_control"] = control
 
 
-def _attachment_limits(model_spec: Any) -> tuple[Optional[int], Optional[int]]:
-    """Catalog image and video count limits per request, or None when unspecified."""
-    capabilities = model_spec.get("capabilities") if isinstance(model_spec, dict) else None
-    if not isinstance(capabilities, dict):
-        return None, None
-    max_images: Optional[int]
-    if capabilities.get("supportsMultipleImages") is False:
-        max_images = 1
-    else:
-        raw_images = capabilities.get("maxImages")
-        max_images = raw_images if type(raw_images) is int and raw_images > 0 else None
-    raw_videos = capabilities.get("maxVideos")
-    max_videos = raw_videos if type(raw_videos) is int and raw_videos > 0 else None
-    return max_images, max_videos
-
-
-def _check_attachment_limits(model: Any, prompt: Any) -> None:
-    """Reject requests with more images or videos than the model's catalog allows."""
-    from llm.parts import AttachmentPart
-
-    max_images, max_videos = _attachment_limits(getattr(model, "model_spec", None))
-    if max_images is None and max_videos is None:
-        return
-    images = 0
-    videos = 0
-    for message in prompt.messages:
-        for part in message.parts:
-            if isinstance(part, AttachmentPart) and part.attachment:
-                mime = part.attachment.resolve_type() or ""
-                if mime.startswith("image/"):
-                    images += 1
-                elif mime.startswith("video/"):
-                    videos += 1
-    if max_images is not None and images > max_images:
-        noun = "image" if max_images == 1 else "images"
-        raise llm.ModelError(
-            f"{model.model_id} accepts at most {max_images} {noun} per request (got {images})"
-        )
-    if max_videos is not None and videos > max_videos:
-        noun = "video" if max_videos == 1 else "videos"
-        raise llm.ModelError(
-            f"{model.model_id} accepts at most {max_videos} {noun} per request (got {videos})"
-        )
-
-
 def _redact_video_urls(data: Any) -> None:
     """Redact inline base64 video_url data on prompt_json, matching llm's image_url redaction."""
     if not isinstance(data, dict):
@@ -929,19 +789,6 @@ def _redact_video_urls(data: Any) -> None:
                 video["url"] = "data:..."
 
 
-def _set_resolved_model(model: Any, response: Any) -> None:
-    """Record the model ID Venice actually ran when it differs from the requested one."""
-    payload = getattr(response, "response_json", None)
-    if not isinstance(payload, dict):
-        return
-    resolved = payload.get("model")
-    if not isinstance(resolved, str):
-        return
-    bare = normalize_model_id(resolved).strip()
-    if bare and bare != model.model_name:
-        response.set_resolved_model(f"venice/{bare}")
-
-
 # Recurring Venice boilerplate for llm's response_json log condensing.
 # NEVER remove or change an existing entry - only ever append new ones.
 # Stored payloads resolve against these keys at read time.
@@ -961,23 +808,6 @@ _VENICE_CHAT_JSON_REPLACEMENTS: Dict[str, Any] = {
     },
 }
 
-_VENICE_RESPONSES_JSON_REPLACEMENTS: Dict[str, Any] = {
-    "venice_headers_native": {
-        "x-venice-responses-lane": "native",
-    },
-    "venice_headers_compat": {
-        "x-venice-responses-lane": "compat",
-    },
-    "venice_input_tokens_details_0": {
-        "cached_tokens": 0,
-        "cache_write_tokens": 0,
-        "cache_write_tokens_details": {
-            "ttl_12h_tokens": 0,
-            "ttl_30m_tokens": 0,
-        },
-    },
-}
-
 
 class _VeniceMessages:
     """Chat message serialization shared by the sync and async chat models."""
@@ -990,11 +820,11 @@ class _VeniceMessages:
         **Chat.json_replacements,
         **Responses.json_replacements,
         **_VENICE_CHAT_JSON_REPLACEMENTS,
-        **_VENICE_RESPONSES_JSON_REPLACEMENTS,
+        **VENICE_RESPONSES_JSON_REPLACEMENTS,
     }
 
     def build_messages(self, prompt, conversation, image_detail=None):
-        _check_attachment_limits(self, prompt)
+        check_attachment_limits(self, prompt)
         messages = super().build_messages(  # type: ignore[misc]
             prompt, conversation, image_detail=image_detail
         )
@@ -1110,7 +940,7 @@ class VeniceChat(_VeniceMessages, CatalogOptionsMixin, Chat):
         return tuple(tools)
 
     def get_client(self, key, *, async_=False):
-        return _record_streams(_openai_client(self, key, async_=async_), async_=async_)
+        return _record_streams(openai_client(self, key, async_=async_), async_=async_)
 
     def execute(self, prompt, stream, response, conversation=None, key=None):
         """Run llm's chat execution, then keep the Venice fields of a streamed reply.
@@ -1128,7 +958,7 @@ class VeniceChat(_VeniceMessages, CatalogOptionsMixin, Chat):
             # Non-streaming response_json is the full JSON response already.
             yield from events
             _redact_video_urls(response._prompt_json)
-            _set_resolved_model(self, response)
+            set_resolved_model(self, response)
             yield from _replay_events(self, response, None)
             return
         chunks: List[Any] = []
@@ -1144,14 +974,14 @@ class VeniceChat(_VeniceMessages, CatalogOptionsMixin, Chat):
             events.close()
         _redact_video_urls(response._prompt_json)
         _add_stream_metadata(response, chunks)
-        _set_resolved_model(self, response)
+        set_resolved_model(self, response)
         yield from _replay_events(self, response, chunks)
 
     def build_kwargs(self, prompt, stream):
         warn_deprecated(self)
         with model_error_boundary():
             self.Options.model_validate(prompt.options.model_dump())
-        prompt, server_side_tools = _split_server_side_tools(prompt)
+        prompt, server_side_tools = split_server_side_tools(prompt)
         base_kwargs = super().build_kwargs(prompt, stream)
         # Applied to the messages by build_messages(), not a request field.
         base_kwargs.pop("cache_control", None)
@@ -1211,7 +1041,7 @@ class AsyncVeniceChat(_VeniceMessages, CatalogOptionsMixin, AsyncChat):
         return tuple(tools)
 
     def get_client(self, key, *, async_=False):
-        return _record_streams(_openai_client(self, key, async_=async_), async_=async_)
+        return _record_streams(openai_client(self, key, async_=async_), async_=async_)
 
     async def execute(self, prompt, stream, response, conversation=None, key=None):
         """Run llm's chat execution, then keep the Venice fields of a streamed reply.
@@ -1238,7 +1068,7 @@ class AsyncVeniceChat(_VeniceMessages, CatalogOptionsMixin, AsyncChat):
                 async for event in events:
                     yield event
                 _redact_video_urls(response._prompt_json)
-                _set_resolved_model(self, response)
+                set_resolved_model(self, response)
                 for event in _replay_events(self, response, None):
                     yield event
                 return
@@ -1259,7 +1089,7 @@ class AsyncVeniceChat(_VeniceMessages, CatalogOptionsMixin, AsyncChat):
             await events.aclose()
         _redact_video_urls(response._prompt_json)
         _add_stream_metadata(response, chunks)
-        _set_resolved_model(self, response)
+        set_resolved_model(self, response)
         for event in _replay_events(self, response, chunks):
             yield event
 
@@ -1267,7 +1097,7 @@ class AsyncVeniceChat(_VeniceMessages, CatalogOptionsMixin, AsyncChat):
         warn_deprecated(self)
         with model_error_boundary():
             self.Options.model_validate(prompt.options.model_dump())
-        prompt, server_side_tools = _split_server_side_tools(prompt)
+        prompt, server_side_tools = split_server_side_tools(prompt)
         base_kwargs = super().build_kwargs(prompt, stream)
         # Applied to the messages by build_messages(), not a request field.
         base_kwargs.pop("cache_control", None)

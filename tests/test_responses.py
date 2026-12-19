@@ -10,6 +10,7 @@ from typing import Any
 import llm
 import pytest
 from llm.parts import ReasoningPart
+from pydantic import ValidationError
 
 from llm.cli import cli
 
@@ -240,7 +241,11 @@ def test_web_search_tool_becomes_venice_parameters(httpx2_mock, mock_venice_api_
             "E2EE model, which the Venice Responses API does not serve",
         ),
         (
-            {"model_spec": MappingProxyType({"capabilities": {"supportsE2EE": True}})},
+            {
+                "model_spec": MappingProxyType(
+                    {"capabilities": MappingProxyType({"supportsE2EE": True})}
+                )
+            },
             {},
             "E2EE model, which the Venice Responses API does not serve",
         ),
@@ -691,6 +696,26 @@ def test_direct_responses_pdf_decoupled_from_vision_and_e2ee_excluded(
 
     e2ee = make(is_async, vision=True, model_spec={"capabilities": {"supportsE2EE": True}})
     assert "application/pdf" not in e2ee.attachment_types
+
+    readonly_e2ee = make(
+        is_async,
+        vision=True,
+        model_spec=MappingProxyType(
+            {
+                "capabilities": MappingProxyType(
+                    {
+                        "supportsE2EE": True,
+                        "supportsReasoning": True,
+                        "supportsReasoningEffort": False,
+                    }
+                )
+            }
+        ),
+    )
+    assert readonly_e2ee._reasoning is True
+    assert "application/pdf" not in readonly_e2ee.attachment_types
+    with pytest.raises(ValidationError):
+        readonly_e2ee.Options.model_validate({"reasoning_effort": "high"})
 
 
 @pytest.mark.parametrize(

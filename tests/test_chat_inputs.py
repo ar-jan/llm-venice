@@ -10,7 +10,8 @@ import pytest
 
 from llm_venice import AsyncVeniceChat, VeniceChat
 from llm_venice.models import register_venice_models
-from llm_venice.models.chat import AUDIO_FORMATS, VIDEO_TYPES, _attachment_limits
+from llm_venice.models._common import attachment_limits
+from llm_venice.models.chat import AUDIO_FORMATS, VIDEO_TYPES
 
 CHAT_URL = "https://api.venice.ai/api/v1/chat/completions"
 FLAC = b"fLaC\x00\x00\x00\x22" + b"\x00" * 64
@@ -340,7 +341,7 @@ def test_missing_or_malformed_attachment_limits_are_ignored(httpx2_mock, mock_ve
         {"capabilities": {"maxImages": 0, "maxVideos": -1}},
         {"capabilities": {"maxImages": "1", "maxVideos": 1.5}},
     ):
-        assert _attachment_limits(spec) == (None, None)
+        assert attachment_limits(spec) == (None, None)
 
     httpx2_mock.add_response(method="POST", url=CHAT_URL, json=completion())
     run(

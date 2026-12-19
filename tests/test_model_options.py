@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from types import MappingProxyType
 from unittest.mock import MagicMock
 from typing import Any
 
@@ -105,6 +106,13 @@ def test_omitted_transparent_background_follows_constraints_presence(cls):
         assert (
             unknown.model_validate({"transparent_background": True}).transparent_background is True
         )
+
+    readonly = cls(
+        "m",
+        model_spec=MappingProxyType({"constraints": MappingProxyType({"aspectRatios": ["1:1"]})}),
+    ).Options
+    with pytest.raises(ValidationError, match="one of"):
+        readonly.model_validate({"transparent_background": True})
 
 
 @pytest.mark.parametrize("is_async", [False, True])

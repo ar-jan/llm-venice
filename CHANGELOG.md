@@ -166,7 +166,7 @@
 - Enabled Pyright strict mode on `llm_venice/_files.py`,
   `llm_venice/_notices.py`, `llm_venice/models/embedding.py`, and
   `llm_venice/models/responses.py`, and expanded wheel consumer type tests to
-  cover every public client method and export.
+  cover every public client API method and strictly-typed export.
 - Creating an API key no longer sends an empty `expiresAt` and null limits when they
   are not set; only the given settings are sent.
 - `prompt_cache_retention` is checked locally against `default`, `extended` and `24h`.
