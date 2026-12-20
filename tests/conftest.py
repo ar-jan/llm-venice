@@ -4,8 +4,10 @@ from email.parser import BytesParser
 from email.policy import HTTP
 import json
 import shutil
+import struct
 from unittest.mock import patch
 from typing import Any, Callable, Optional, cast
+import zlib
 
 import llm
 from llm import get_key
@@ -234,3 +236,32 @@ def multipart_parts(httpx2_mock) -> Callable[..., dict[str, list[tuple[Any, str,
         return parts
 
     return decode
+
+
+@pytest.fixture
+def solid_png() -> Callable[..., bytes]:
+    """Return a factory that builds a valid solid-color RGBA PNG.
+
+    Default size is 128x128 (16,384 pixels), meeting Venice's minimum dimension
+    requirement for image edit endpoints.
+    """
+
+    def make(size: int = 128, color: tuple[int, int, int, int] = (32, 96, 208, 255)) -> bytes:
+        def chunk(kind: bytes, data: bytes) -> bytes:
+            return (
+                struct.pack(">I", len(data))
+                + kind
+                + data
+                + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+            )
+
+        raw = (b"\x00" + bytes(color) * size) * size
+        ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+        return (
+            b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(raw, level=9))
+            + chunk(b"IEND", b"")
+        )
+
+    return make
