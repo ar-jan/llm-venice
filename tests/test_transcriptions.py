@@ -34,6 +34,8 @@ WAV = b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 20
 FLAC = b"fLaC\x00\x00\x00\x22" + b"\x00" * 16
 OGG = b"OggS\x00\x02" + b"\x00" * 20
 MP3 = b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\x00" * 16
+MP3_SYNC = b"\xff\xfb\x90\x00" + b"\x00" * 16
+AAC_ADTS = b"\xff\xf1\x50\x80" + b"\x00" * 16
 M4A = b"\x00\x00\x00\x20ftypM4A " + b"\x00" * 16
 WEBM = b"\x1a\x45\xdf\xa3" + b"\x00" * 16
 TRANSCRIPT = {
@@ -44,6 +46,10 @@ TRANSCRIPT = {
         "segment": [{"text": "Hello Venice", "start": 0.0, "end": 1.25}],
     },
 }
+
+
+def _form_fields(parts):
+    return {name: value[0][2] for name, value in parts.items() if name != "file"}
 
 
 def invoke(is_async, *args, **kwargs):
@@ -83,7 +89,10 @@ def test_named_audio_is_labelled_by_extension(filename, expected_type):
         (WAV, "audio.wav", "audio/wav"),
         (FLAC, "audio.flac", "audio/flac"),
         (OGG, "audio.ogg", "audio/ogg"),
+        (b"OggS\x00\x02" + b"OpusHead" + b"\x00" * 12, "audio.ogg", "audio/ogg"),
         (MP3, "audio.mp3", "audio/mpeg"),
+        (MP3_SYNC, "audio.mp3", "audio/mpeg"),
+        (AAC_ADTS, "audio.aac", "audio/aac"),
         (M4A, "audio.m4a", "audio/mp4"),
         (WEBM, "audio.webm", "audio/webm"),
         (b"\x01\x02\x03\x04", "audio", "application/octet-stream"),
@@ -91,6 +100,10 @@ def test_named_audio_is_labelled_by_extension(filename, expected_type):
 )
 def test_unnamed_audio_is_sniffed_from_bytes(content, expected_name, expected_type):
     assert audio_part("audio", content) == (expected_name, content, expected_type)
+
+
+def test_audio_part_ignores_dots_in_parent_directory():
+    assert audio_part("v1.0/audio", WAV) == ("v1.0/audio.wav", WAV, "audio/wav")
 
 
 def test_audio_files_keep_name_and_cursor(tmp_path):
@@ -190,8 +203,7 @@ def test_client_sends_file_and_options(is_async, httpx2_mock, multipart_parts, t
     assert result == TRANSCRIPT
     parts = multipart_parts()
     assert parts["file"] == [("meeting.wav", "audio/wav", WAV)]
-    fields = {name: value[0][2] for name, value in parts.items() if name != "file"}
-    assert fields == {
+    assert _form_fields(parts) == {
         "model": b"openai/whisper-large-v3",
         "response_format": b"json",
         "timestamps": b"true",
@@ -207,8 +219,7 @@ def test_client_defaults_model_and_returns_plain_text(is_async, httpx2_mock, mul
     assert result == "Hello world."
     parts = multipart_parts()
     assert parts["file"] == [("note.flac", "audio/flac", FLAC)]
-    fields = {name: value[0][2] for name, value in parts.items() if name != "file"}
-    assert fields == {
+    assert _form_fields(parts) == {
         "model": DEFAULT_TRANSCRIPTION_MODEL.encode(),
         "response_format": b"text",
     }
@@ -248,8 +259,10 @@ def test_cli_transcribe_text_default_and_json(
     result = cli_runner.invoke(cli, ["venice", "transcribe", str(clip)])
     assert result.exit_code == 0, result.output
     assert result.stdout == "Hello[31m world.\n"
-    fields = {name: value[0][2] for name, value in multipart_parts().items() if name != "file"}
-    assert fields == {"model": b"openai/whisper-large-v3", "response_format": b"text"}
+    assert _form_fields(multipart_parts()) == {
+        "model": b"openai/whisper-large-v3",
+        "response_format": b"text",
+    }
 
     httpx2_mock.add_response(url=URL, json=TRANSCRIPT)
     result = cli_runner.invoke(
@@ -269,21 +282,28 @@ def test_cli_transcribe_text_default_and_json(
     )
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == TRANSCRIPT
-    fields = {name: value[0][2] for name, value in multipart_parts().items() if name != "file"}
-    assert fields == {
+    assert _form_fields(multipart_parts()) == {
         "model": b"elevenlabs/scribe-v2",
         "response_format": b"json",
         "timestamps": b"true",
         "language": b"en",
     }
 
-    # --timestamps without --format automatically selects JSON; --format text is rejected.
+
+def test_cli_transcribe_timestamps_format_rules(
+    cli_runner, httpx2_mock, mock_venice_api_key, multipart_parts, hermetic_venice_catalog, tmp_path
+):
+    hermetic_venice_catalog(
+        [{"id": "openai/whisper-large-v3", "type": "asr", "model_spec": {"offline": False}}]
+    )
+    clip = tmp_path / "voice.wav"
+    clip.write_bytes(WAV)
+
     httpx2_mock.add_response(url=URL, json=TRANSCRIPT)
     ts_only = cli_runner.invoke(cli, ["venice", "transcribe", str(clip), "--timestamps"])
     assert ts_only.exit_code == 0, ts_only.output
     assert json.loads(ts_only.stdout) == TRANSCRIPT
-    fields = {name: value[0][2] for name, value in multipart_parts().items() if name != "file"}
-    assert fields == {
+    assert _form_fields(multipart_parts()) == {
         "model": b"openai/whisper-large-v3",
         "response_format": b"json",
         "timestamps": b"true",

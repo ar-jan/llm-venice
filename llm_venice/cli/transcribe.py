@@ -2,13 +2,13 @@
 
 import json
 from pathlib import Path
-from typing import Any, cast, get_args
+from typing import get_args
 
 import click
 from pydantic import ValidationError
 
 from llm_venice._endpoints import DEFAULT_TRANSCRIPTION_MODEL
-from llm_venice._notices import VeniceNotice
+from llm_venice._notices import VeniceNotice, catalog_deprecation_message
 from llm_venice.catalog import load_catalog
 from llm_venice.client import VeniceClient
 from llm_venice.errors import VeniceError
@@ -22,42 +22,36 @@ from llm_venice.types import TranscriptionFormat
 def _resolve_asr_model(requested: str | None) -> tuple[str, list[VeniceNotice]]:
     """Pick the ASR model ID and gather any catalog warnings for it."""
     catalog = load_catalog() or []
-    notices: list[VeniceNotice] = []
     if requested is not None:
         model_id = normalize_model_id(requested)
-        entry = next((item for item in catalog if item.get("id") == model_id), None)
+        entry = next((item for item in catalog if item["id"] == model_id), None)
     else:
         entry = next(
             (
                 item
                 for item in catalog
-                if item.get("type") == "asr"
-                and (item.get("model_spec") or {}).get("offline") is not True
+                if item["type"] == "asr" and not (item.get("model_spec") or {}).get("offline")
             ),
             None,
         )
         model_id = entry["id"] if entry is not None else DEFAULT_TRANSCRIPTION_MODEL
 
-    if entry is not None:
-        model_type = entry.get("type")
-        if model_type != "asr":
-            notices.append(
-                VeniceNotice(
-                    "warning",
-                    f"{clean_text(model_id, single_line=True)} is listed as type "
-                    f"{clean_text(str(model_type), single_line=True)!r} in the catalog, not 'asr'",
-                )
+    if entry is None:
+        return model_id, []
+
+    notices: list[VeniceNotice] = []
+    display_id = clean_text(model_id, single_line=True)
+    if entry["type"] != "asr":
+        notices.append(
+            VeniceNotice(
+                "warning",
+                f"{display_id} is listed as type "
+                f"{clean_text(entry['type'], single_line=True)!r} in the catalog, not 'asr'",
             )
-        spec = entry.get("model_spec")
-        deprecation = spec.get("deprecation") if isinstance(spec, dict) else None
-        if isinstance(deprecation, dict) and deprecation:
-            message = f"{clean_text(model_id, single_line=True)} is deprecated"
-            replacement: Any = cast(dict[str, Any], deprecation).get("replacementModelId")
-            if isinstance(replacement, str) and replacement:
-                message += (
-                    f"; use {clean_text(normalize_model_id(replacement), single_line=True)} instead"
-                )
-            notices.append(VeniceNotice("warning", message))
+        )
+    deprecation = catalog_deprecation_message(display_id, entry.get("model_spec"))
+    if deprecation is not None:
+        notices.append(VeniceNotice("warning", clean_text(deprecation, single_line=True)))
     return model_id, notices
 
 
@@ -114,11 +108,7 @@ def create_transcribe_command():
         effective_format = response_format or ("json" if timestamps else "text")
         model_id, notices = _resolve_asr_model(model)
         emit_cli_notices(notices)
-        flags = {
-            "model": "--model",
-            "language": "--language",
-            "response_format": "--format",
-        }
+        flags = {"response_format": "--format"}
         try:
             with VeniceClient() as client:
                 result = client.transcribe_audio(

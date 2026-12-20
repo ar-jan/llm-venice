@@ -139,7 +139,7 @@ def _document_file(file: FileInput, filename: str | None) -> tuple[str, bytes, s
 
 
 def _audio_file(file: FileInput, filename: str | None) -> tuple[str, bytes, str]:
-    """Build the multipart audio file for transcription and voice cloning."""
+    """Build the multipart audio file for audio upload endpoints."""
     name, content = _read_upload(file, "audio")
     return ep.audio_part(filename or name, content)
 

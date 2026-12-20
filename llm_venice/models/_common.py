@@ -12,7 +12,12 @@ from pydantic import ValidationError
 from llm_venice import _logging
 from llm_venice.errors import ContentViolationError, VeniceError
 from llm_venice.results import ModelDeprecation
-from llm_venice._notices import VeniceNotice, deprecation_message, render_notice
+from llm_venice._notices import (
+    VeniceNotice,
+    catalog_deprecation_message,
+    deprecation_message,
+    render_notice,
+)
 
 if TYPE_CHECKING:
     import openai
@@ -52,24 +57,21 @@ def single_turn_text(model: Any, prompt: Any) -> str:
     return "\n".join(part.text for part in parts)
 
 
-def _warn_deprecation_once(model: Any, message: str, replacement: Any) -> None:
+def _warn_deprecation_once(model: Any, message: str) -> None:
     # One warning per model, whether the catalog or a response reported it first.
     if model.model_id in _deprecated_warnings:
         return
-    if isinstance(replacement, str) and replacement:
-        message += f"; use venice/{normalize_model_id(replacement)} instead"
     _deprecated_warnings.add(model.model_id)
     print(render_notice(VeniceNotice("warning", message)), file=sys.stderr)
 
 
 def warn_deprecated(model: Any) -> None:
     """Warn before a request when the cached catalog marks the model deprecated."""
-    spec = getattr(model, "model_spec", {})
-    deprecation = spec.get("deprecation")
-    if not isinstance(deprecation, Mapping) or not deprecation:
-        return
-    replacement: Any = cast(Mapping[str, Any], deprecation).get("replacementModelId")
-    _warn_deprecation_once(model, f"{model.model_id} is deprecated", replacement)
+    message = catalog_deprecation_message(
+        model.model_id, getattr(model, "model_spec", None), replacement_prefix="venice/"
+    )
+    if message is not None:
+        _warn_deprecation_once(model, message)
 
 
 def warn_response_deprecation(model: Any, deprecation: ModelDeprecation | None) -> None:
@@ -77,7 +79,7 @@ def warn_response_deprecation(model: Any, deprecation: ModelDeprecation | None) 
     if deprecation is None:
         return
     message = deprecation_message(model.model_id, deprecation, replacement_prefix="venice/")
-    _warn_deprecation_once(model, message, replacement=None)
+    _warn_deprecation_once(model, message)
 
 
 @contextmanager

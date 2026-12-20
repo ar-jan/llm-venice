@@ -1,7 +1,8 @@
 """Shared notice types and rendering helpers."""
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal, Sequence
+from typing import Any, Literal, cast
 
 from .results import ModelDeprecation
 
@@ -46,4 +47,22 @@ def deprecation_message(
     if deprecation.replacement:
         replacement = deprecation.replacement.removeprefix("venice/")
         message += f"; use {replacement_prefix}{replacement} instead"
+    return message
+
+
+def catalog_deprecation_message(
+    name: str, model_spec: Any, *, replacement_prefix: str = ""
+) -> str | None:
+    """Format a model deprecation warning from a cached catalog ``model_spec``."""
+    deprecation = (
+        cast(Mapping[str, Any], model_spec).get("deprecation")
+        if isinstance(model_spec, Mapping)
+        else None
+    )
+    if not isinstance(deprecation, Mapping) or not deprecation:
+        return None
+    message = f"{name} is deprecated"
+    replacement: Any = cast(Mapping[str, Any], deprecation).get("replacementModelId")
+    if isinstance(replacement, str) and replacement:
+        message += f"; use {replacement_prefix}{replacement.removeprefix('venice/')} instead"
     return message
