@@ -6,8 +6,6 @@ Run with: pytest -m integration tests/test_integration_comprehensive.py
 
 import json
 import os
-import struct
-import zlib
 from pathlib import Path
 
 import llm
@@ -17,38 +15,6 @@ import pytest
 from llm_venice import VeniceChat
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("venice_api_key")]
-
-
-def _create_test_png(path: Path, size: int = 512, color=(255, 0, 0, 255)) -> Path:
-    """Create a solid-color PNG that satisfies Venice image validation."""
-
-    width = height = size
-    pixel = bytes(color)  # RGBA tuple -> bytes for a single pixel
-    row = b"\x00" + pixel * width  # Each scanline begins with filter byte (0 = none)
-    raw_data = row * height  # Concatenate rows into uncompressed image data
-
-    def chunk(chunk_type: bytes, data: bytes) -> bytes:
-        # Build a PNG chunk: length + type + data + CRC32
-        return (
-            struct.pack(">I", len(data))
-            + chunk_type
-            + data
-            + struct.pack(">I", zlib.crc32(chunk_type + data) & 0xFFFFFFFF)
-        )
-
-    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)  # 8-bit RGBA, no interlace
-    png_bytes = b"".join(
-        [
-            b"\x89PNG\r\n\x1a\n",  # Signature
-            chunk(b"IHDR", ihdr),  # Header chunk
-            chunk(b"IDAT", zlib.compress(raw_data, level=9)),  # Compressed pixel data
-            chunk(b"IEND", b""),  # Terminator
-        ]
-    )
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(png_bytes)
-    return path
 
 
 def _get_available_venice_chat_model(*preferred_model_ids: str) -> str:
@@ -329,13 +295,14 @@ class TestCharacterPersonas:
 class TestVisionModels:
     """Test vision model functionality with image attachments."""
 
-    def test_vision_with_local_attachment(self, cli_runner, isolated_llm_dir, tmp_path):
+    def test_vision_with_local_attachment(self, cli_runner, isolated_llm_dir, tmp_path, solid_png):
         """Test vision model with a local image attachment.
 
         Note: This test requires a properly sized/formatted image.
         The Venice API has validation checks on images that reject very small images.
         """
-        image_path = _create_test_png(tmp_path / "vision_test.png", size=512)
+        image_path = tmp_path / "vision_test.png"
+        image_path.write_bytes(solid_png(size=512, color=(255, 0, 0, 255)))
         model_id = _get_available_venice_vision_model(
             "venice/qwen-3-8-27b",
             "venice/google-gemma-4-26b-a4b-it",
@@ -423,13 +390,14 @@ class TestImageGeneration:
 class TestImageUpscaling:
     """Test image upscaling functionality."""
 
-    def test_image_upscale(self, cli_runner, isolated_llm_dir, tmp_path):
+    def test_image_upscale(self, cli_runner, isolated_llm_dir, tmp_path, solid_png):
         """Test upscaling an image.
 
         Note: Image upscaling requires a valid image file.
         For integration testing, we create a compliant PNG locally and upscale it.
         """
-        image_path = _create_test_png(tmp_path / "upscale_input.png", size=512)
+        image_path = tmp_path / "upscale_input.png"
+        image_path.write_bytes(solid_png(size=512, color=(255, 0, 0, 255)))
 
         # Now upscale it
         result = cli_runner.invoke(

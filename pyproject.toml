@@ -40,6 +40,7 @@ test = [
     "httpx2-pytest>=2.0.0",
     "jsonschema",
     "pytest",
+    "PyYAML",
     "sqlite_utils",
 ]
 dev = [

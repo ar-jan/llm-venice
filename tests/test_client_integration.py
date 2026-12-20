@@ -2,8 +2,6 @@
 
 import asyncio
 import os
-import struct
-import zlib
 
 import pytest
 
@@ -14,6 +12,7 @@ from llm_venice import (
     VeniceResponses,
     refresh_catalog,
 )
+from llm_venice.types import ModelCapabilities, ModelInfo
 
 pytestmark = pytest.mark.integration
 
@@ -23,57 +22,52 @@ _REQUIRE_IMAGES = pytest.mark.skipif(
 )
 
 
-def _tiny_png() -> bytes:
-    """Minimal valid 16x16 solid-blue PNG for live edit/background-remove tests."""
-
-    def chunk(kind: bytes, data: bytes) -> bytes:
-        return (
-            struct.pack(">I", len(data))
-            + kind
-            + data
-            + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
-        )
-
-    width = height = 16
-    raw = b"".join(b"\x00" + b"\x20\x60\xd0" * width for _ in range(height))
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
-        + chunk(b"IDAT", zlib.compress(raw))
-        + chunk(b"IEND", b"")
-    )
-
-
-def test_catalog_characters_and_limits(venice_api_key, tmp_path):
+@pytest.fixture
+def venice_client(venice_api_key):
     with VeniceClient(key=venice_api_key) as client:
-        assert refresh_catalog(client, tmp_path / "catalog.json")
-        characters = client.list_characters(limit=5)
-        assert isinstance(characters, list)
-        if characters:
-            slug = characters[0]["slug"]
-            detail = client.get_character(slug)
-            assert detail["slug"] == slug
-            reviews = client.list_character_reviews(slug, page=1, page_size=5)
-            assert isinstance(reviews["data"], list)
-            assert "pagination" in reviews and "summary" in reviews
-        assert "accessPermitted" in client.get_rate_limits()
+        yield client
 
 
-def test_model_traits_compatibility_and_image_styles(venice_api_key):
-    with VeniceClient(key=venice_api_key) as client:
-        traits = client.list_model_traits()
-        assert traits and all(isinstance(v, str) for v in traits.values())
-        compat = client.get_model_compatibility_mapping()
-        assert compat and all(isinstance(v, str) for v in compat.values())
-        styles = client.list_image_styles()
-        assert styles and all(isinstance(s, str) for s in styles)
+def _capabilities(model: ModelInfo) -> ModelCapabilities:
+    return (model.get("model_spec") or {}).get("capabilities") or {}
 
 
-def test_create_embeddings(venice_api_key):
-    with VeniceClient(key=venice_api_key) as client:
-        models = client.list_models(type="embedding")
-        model = next(m for m in models if not m.get("model_spec", {}).get("offline"))["id"]
-        response = client.create_embeddings(model, ["hello", "world"])
+def _online_models(client: VeniceClient, model_type: str) -> list[ModelInfo]:
+    models = [
+        model
+        for model in client.list_models(type=model_type)
+        if not (model.get("model_spec") or {}).get("offline")
+    ]
+    assert models, f"No online {model_type} models available"
+    return models
+
+
+def test_catalog_characters_and_limits(venice_client, tmp_path):
+    assert refresh_catalog(venice_client, tmp_path / "catalog.json")
+    characters = venice_client.list_characters(limit=5)
+    assert isinstance(characters, list)
+    if characters:
+        slug = characters[0]["slug"]
+        detail = venice_client.get_character(slug)
+        assert detail["slug"] == slug
+        reviews = venice_client.list_character_reviews(slug, page=1, page_size=5)
+        assert isinstance(reviews["data"], list)
+        assert "pagination" in reviews and "summary" in reviews
+    assert "accessPermitted" in venice_client.get_rate_limits()
+
+
+def test_model_traits_compatibility_and_image_styles(venice_client):
+    traits = venice_client.list_model_traits()
+    assert traits and all(isinstance(v, str) for v in traits.values())
+    compat = venice_client.get_model_compatibility_mapping()
+    assert compat and all(isinstance(v, str) for v in compat.values())
+    styles = venice_client.list_image_styles()
+    assert styles and all(isinstance(s, str) for s in styles)
+
+
+def test_create_embeddings(venice_client):
+    model = _online_models(venice_client, "embedding")[0]["id"]
+    response = venice_client.create_embeddings(model, ["hello", "world"])
     assert len(response["data"]) == 2
     assert [item["index"] for item in response["data"]] == [0, 1]
     assert all(
@@ -81,37 +75,33 @@ def test_create_embeddings(venice_api_key):
     )
 
 
-def test_augment_scrape_and_parse_text(venice_api_key):
-    with VeniceClient(key=venice_api_key) as client:
-        scraped = client.augment_scrape("https://example.com")
-        assert scraped["url"]
-        assert scraped["content"]
+def test_augment_scrape_and_parse_text(venice_client):
+    scraped = venice_client.augment_scrape("https://example.com")
+    assert scraped["url"]
+    assert scraped["content"]
 
-        parsed = client.augment_parse_text(b"Hello from Venice text parser.", filename="note.txt")
-        assert "Hello from Venice text parser." in parsed["text"]
-        assert parsed.get("tokens", 0) > 0
+    parsed = venice_client.augment_parse_text(
+        b"Hello from Venice text parser.", filename="note.txt"
+    )
+    assert "Hello from Venice text parser." in parsed["text"]
+    assert parsed.get("tokens", 0) > 0
 
-        plain = client.augment_parse_text(
-            b"Plain text response check.", filename="note.txt", response_format="text"
-        )
-        assert "Plain text response check." in plain
+    plain = venice_client.augment_parse_text(
+        b"Plain text response check.", filename="note.txt", response_format="text"
+    )
+    assert "Plain text response check." in plain
 
 
-def test_responses_endpoint(venice_api_key):
-    with VeniceClient(key=venice_api_key) as client:
-        models = [
-            m
-            for m in client.list_models(type="text")
-            if not m.get("model_spec", {}).get("offline")
-            and not (m.get("model_spec", {}).get("capabilities") or {}).get("supportsE2EE")
-        ]
+def test_responses_endpoint(venice_client, venice_api_key):
+    models = [
+        model
+        for model in _online_models(venice_client, "text")
+        if not _capabilities(model).get("supportsE2EE")
+    ]
+    assert models, "No online non-E2EE text models available"
     # Prefer a non-reasoning model so a small token cap is not spent entirely on thinking.
     model_entry = next(
-        (
-            m
-            for m in models
-            if not (m.get("model_spec", {}).get("capabilities") or {}).get("supportsReasoning")
-        ),
+        (model for model in models if not _capabilities(model).get("supportsReasoning")),
         models[0],
     )
     model = VeniceResponses(
@@ -128,30 +118,27 @@ def test_responses_endpoint(venice_api_key):
     }
 
 
-def test_admin_billing_and_api_keys(venice_api_key):
-    with VeniceClient(key=venice_api_key) as client:
-        try:
-            balance = client.get_billing_balance()
-        except AuthenticationError:
-            pytest.skip("Billing and API key management tests require an ADMIN key")
-        assert "balances" in balance
-        history = client.list_usage_history(page_size=10)
-        assert isinstance(history["data"], list)
-        analytics = client.get_usage_analytics(lookback="7d")
-        assert isinstance(analytics, dict)
-        keys = client.list_api_keys()
-        assert isinstance(keys, list)
-        if keys:
-            detail = client.get_api_key(keys[0]["id"])
-            assert detail["id"] == keys[0]["id"]
+def test_admin_billing_and_api_keys(venice_client):
+    try:
+        balance = venice_client.get_billing_balance()
+    except AuthenticationError:
+        pytest.skip("Billing and API key management tests require an ADMIN key")
+    assert "balances" in balance
+    history = venice_client.list_usage_history(page_size=10)
+    assert isinstance(history["data"], list)
+    analytics = venice_client.get_usage_analytics(lookback="7d")
+    assert isinstance(analytics, dict)
+    keys = venice_client.list_api_keys()
+    assert isinstance(keys, list)
+    if keys:
+        detail = venice_client.get_api_key(keys[0]["id"])
+        assert detail["id"] == keys[0]["id"]
 
 
-def test_short_speech_sync_and_async(venice_api_key):
-    with VeniceClient(key=venice_api_key) as client:
-        models = client.list_models(type="tts")
-        model = next(m for m in models if not m.get("model_spec", {}).get("offline"))["id"]
-        result = client.generate_speech(model, "Hello.")
-        assert result.data and result.format
+def test_short_speech_sync_and_async(venice_client, venice_api_key):
+    model = _online_models(venice_client, "tts")[0]["id"]
+    result = venice_client.generate_speech(model, "Hello.")
+    assert result.data and result.format
 
     async def run():
         async with AsyncVeniceClient(key=venice_api_key) as client:
@@ -162,28 +149,26 @@ def test_short_speech_sync_and_async(venice_api_key):
 
 
 @pytest.mark.parametrize("provider", ["brave", "google", "exa"])
-def test_augment_search_providers(venice_api_key, provider):
-    with VeniceClient(key=venice_api_key) as client:
-        response = client.augment_search("Venice AI private inference", limit=2, provider=provider)
+def test_augment_search_providers(venice_client, provider):
+    response = venice_client.augment_search(
+        "Venice AI private inference", limit=2, provider=provider
+    )
     assert isinstance(response["query"], str)
     assert 0 < len(response["results"]) <= 2
     assert all(result["url"] for result in response["results"])
 
 
 @_REQUIRE_IMAGES
-def test_paid_image_generation(venice_api_key):
-    with VeniceClient(key=venice_api_key) as client:
-        models = client.list_models(type="image")
-        model = next(m for m in models if not m.get("model_spec", {}).get("offline"))["id"]
-        result = client.generate_image(model, "A red apple on a plain white table")
-        assert result.images or result.content_violation or result.content_policy_violation_count
+def test_paid_image_generation(venice_client):
+    model = _online_models(venice_client, "image")[0]["id"]
+    result = venice_client.generate_image(model, "A red apple on a plain white table")
+    assert result.images or result.content_violation or result.content_policy_violation_count
 
 
 @_REQUIRE_IMAGES
-def test_paid_image_edit_and_background_remove(venice_api_key):
-    sample = _tiny_png()
-    with VeniceClient(key=venice_api_key) as client:
-        nobg = client.remove_image_background(sample)
-        assert nobg.data and nobg.format == "png"
-        edited = client.edit_image(sample, "Make it bright green")
-        assert edited.image.data and edited.image.format
+def test_paid_image_edit_and_background_remove(venice_client, solid_png):
+    sample = solid_png(size=128)
+    nobg = venice_client.remove_image_background(sample)
+    assert nobg.data and nobg.format == "png"
+    edited = venice_client.edit_image(sample, "Make it bright green")
+    assert edited.image.data and edited.image.format
