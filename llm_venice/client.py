@@ -50,6 +50,8 @@ from .types import (
     MultiEditOptions,
     RateLimitLogEntry,
     RateLimits,
+    TranscriptionFormat,
+    TranscriptionResponse,
     UsageAnalytics,
     UsageHistoryPage,
 )
@@ -113,23 +115,33 @@ def _multi_edit_request(
     return {"json": {**body, "images": encoded}}
 
 
-def _document_file(file: FileInput, filename: str | None) -> tuple[str, bytes, str]:
-    """Build the multipart file, named so that Venice can tell the document's format."""
+def _read_upload(file: FileInput, default_name: str) -> tuple[str, bytes]:
+    """Read a path, bytes, or borrowed binary file into ``(filename, content)``."""
     if isinstance(file, (str, os.PathLike)):
         path = Path(file)
-        name, content = path.name, path.read_bytes()
-    elif isinstance(file, bytes):
-        name, content = "document", file
-    else:
-        # Caller owns the file, including its current cursor and lifetime.
-        attribute: object = getattr(file, "name", None)
-        name = Path(attribute).name if isinstance(attribute, str) and attribute else "document"
-        # A text-mode file would return str despite the annotation.
-        read = cast(object, file.read())
-        if not isinstance(read, bytes):
-            raise TypeError("file must be opened in binary mode")
-        content = read
+        return path.name, path.read_bytes()
+    if isinstance(file, bytes):
+        return default_name, file
+    # Caller owns the file, including its current cursor and lifetime.
+    attribute: object = getattr(file, "name", None)
+    name = Path(attribute).name if isinstance(attribute, str) and attribute else default_name
+    # A text-mode file would return str despite the annotation.
+    read = cast(object, file.read())
+    if not isinstance(read, bytes):
+        raise TypeError("file must be opened in binary mode")
+    return name, read
+
+
+def _document_file(file: FileInput, filename: str | None) -> tuple[str, bytes, str]:
+    """Build the multipart file, named so that Venice can tell the document's format."""
+    name, content = _read_upload(file, "document")
     return ep.document_part(filename or name, content)
+
+
+def _audio_file(file: FileInput, filename: str | None) -> tuple[str, bytes, str]:
+    """Build the multipart audio file for audio upload endpoints."""
+    name, content = _read_upload(file, "audio")
+    return ep.audio_part(filename or name, content)
 
 
 class _Configuration:
@@ -697,6 +709,78 @@ class VeniceClient(_Configuration):
             stack.callback(stream.close)
             yield stream
 
+    @overload
+    def transcribe_audio(
+        self,
+        file: FileInput,
+        *,
+        model: str | None = None,
+        filename: str | None = None,
+        response_format: Literal["json"] = "json",
+        timestamps: bool | None = None,
+        language: str | None = None,
+    ) -> TranscriptionResponse: ...
+
+    @overload
+    def transcribe_audio(
+        self,
+        file: FileInput,
+        *,
+        model: str | None = None,
+        filename: str | None = None,
+        response_format: Literal["text"],
+        timestamps: bool | None = None,
+        language: str | None = None,
+    ) -> str: ...
+
+    @overload
+    def transcribe_audio(
+        self,
+        file: FileInput,
+        *,
+        model: str | None = None,
+        filename: str | None = None,
+        response_format: TranscriptionFormat = "json",
+        timestamps: bool | None = None,
+        language: str | None = None,
+    ) -> TranscriptionResponse | str: ...
+
+    def transcribe_audio(
+        self,
+        file: FileInput,
+        *,
+        model: str | None = None,
+        filename: str | None = None,
+        response_format: TranscriptionFormat = "json",
+        timestamps: bool | None = None,
+        language: str | None = None,
+    ) -> TranscriptionResponse | str:
+        """Transcribe an audio file: a path, bytes or borrowed binary file.
+
+        Supported formats include WAV, FLAC, M4A, AAC, MP4, MP3, OGG and WebM.
+        ``model`` defaults to Venice's documented default ASR model
+        (``nvidia/parakeet-tdt-0.6b-v3``) when omitted. ``response_format="json"``
+        (the default) returns ``TranscriptionResponse`` (with optional ``duration``
+        and ``timestamps``); ``"text"`` returns the transcript as a ``str``.
+        """
+        self._ensure_open()
+        options = ep.TranscriptionInput(
+            model=model,
+            filename=filename,
+            response_format=response_format,
+            timestamps=timestamps,
+            language=language,
+        )
+        part = _audio_file(file, options.filename)
+        response = self._send(
+            "POST",
+            "audio/transcriptions",
+            ep.TRANSCRIPTION_ACTION,
+            data=options.form_data(),
+            files={"file": part},
+        )
+        return ep.parse_transcription(response, options.response_format)
+
 
 class AsyncVeniceClient(_Configuration):
     """Venice API client. Injected HTTP clients are borrowed and never closed.
@@ -1255,3 +1339,75 @@ class AsyncVeniceClient(_Configuration):
             stream = AsyncSpeechStream(response, format)
             stack.push_async_callback(stream.aclose)
             yield stream
+
+    @overload
+    async def transcribe_audio(
+        self,
+        file: FileInput,
+        *,
+        model: str | None = None,
+        filename: str | None = None,
+        response_format: Literal["json"] = "json",
+        timestamps: bool | None = None,
+        language: str | None = None,
+    ) -> TranscriptionResponse: ...
+
+    @overload
+    async def transcribe_audio(
+        self,
+        file: FileInput,
+        *,
+        model: str | None = None,
+        filename: str | None = None,
+        response_format: Literal["text"],
+        timestamps: bool | None = None,
+        language: str | None = None,
+    ) -> str: ...
+
+    @overload
+    async def transcribe_audio(
+        self,
+        file: FileInput,
+        *,
+        model: str | None = None,
+        filename: str | None = None,
+        response_format: TranscriptionFormat = "json",
+        timestamps: bool | None = None,
+        language: str | None = None,
+    ) -> TranscriptionResponse | str: ...
+
+    async def transcribe_audio(
+        self,
+        file: FileInput,
+        *,
+        model: str | None = None,
+        filename: str | None = None,
+        response_format: TranscriptionFormat = "json",
+        timestamps: bool | None = None,
+        language: str | None = None,
+    ) -> TranscriptionResponse | str:
+        """Transcribe an audio file: a path, bytes or borrowed binary file.
+
+        Supported formats include WAV, FLAC, M4A, AAC, MP4, MP3, OGG and WebM.
+        ``model`` defaults to Venice's documented default ASR model
+        (``nvidia/parakeet-tdt-0.6b-v3``) when omitted. ``response_format="json"``
+        (the default) returns ``TranscriptionResponse`` (with optional ``duration``
+        and ``timestamps``); ``"text"`` returns the transcript as a ``str``.
+        """
+        self._ensure_open()
+        options = ep.TranscriptionInput(
+            model=model,
+            filename=filename,
+            response_format=response_format,
+            timestamps=timestamps,
+            language=language,
+        )
+        part = await async_file_call(_audio_file, file, options.filename)
+        response = await self._send(
+            "POST",
+            "audio/transcriptions",
+            ep.TRANSCRIPTION_ACTION,
+            data=options.form_data(),
+            files={"file": part},
+        )
+        return ep.parse_transcription(response, options.response_format)

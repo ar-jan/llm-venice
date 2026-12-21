@@ -4,6 +4,13 @@
 
 ### New features
 
+- `transcribe_audio()` client methods (sync and async) and the
+  `llm venice transcribe AUDIO_FILE` command for `POST /audio/transcriptions`
+  (STT/ASR). Accepts a path, bytes, or binary file (WAV, FLAC, M4A, AAC, MP4,
+  MP3, OGG, WebM) with optional `model`, `language`, `timestamps`, and
+  `response_format` (`"json"` returning `TranscriptionResponse` or `"text"`
+  returning `str`; CLI defaults to `text` for piping and warns on deprecated or
+  non-`asr` catalog models).
 - `edit_image()` and `multi_edit_image()` accept `extra_body` for
   forward-compatible API fields (for both JSON and multipart requests), with
   reserved-field collision checks matching `ImageParams` and `SpeechParams`.

@@ -489,3 +489,47 @@ class RateLimitLogEntry(TypedDict, total=False):
     rateLimitTier: str
     rateLimitType: Required[str]
     timestamp: Required[str]
+
+
+TranscriptionFormat = Literal["json", "text"]
+"""Output formats accepted by ``/audio/transcriptions``; Venice defaults to JSON."""
+
+
+class TranscriptionWordTimestamp(TypedDict, total=False):
+    """Word-level timestamp entry returned when ``timestamps=True``."""
+
+    word: Required[str]
+    start: Required[float]
+    end: Required[float]
+
+
+class TranscriptionSegmentTimestamp(TypedDict, total=False):
+    """Segment-level timestamp entry returned when ``timestamps=True``."""
+
+    text: Required[str]
+    start: Required[float]
+    end: Required[float]
+
+
+class TranscriptionCharTimestamp(TypedDict, total=False):
+    """Character-level timestamp entry returned when ``timestamps=True``."""
+
+    char: Required[str]
+    start: Required[float]
+    end: Required[float]
+
+
+class TranscriptionTimestamps(TypedDict, total=False):
+    """Word, segment and/or character timestamps returned when ``timestamps=True``."""
+
+    word: list[TranscriptionWordTimestamp]
+    segment: list[TranscriptionSegmentTimestamp]
+    char: list[TranscriptionCharTimestamp]
+
+
+class TranscriptionResponse(TypedDict, total=False):
+    """JSON response from ``POST /audio/transcriptions``."""
+
+    text: Required[str]
+    duration: float
+    timestamps: TranscriptionTimestamps

@@ -2973,6 +2973,58 @@
       ],
       "description": "Request body for the Responses API endpoint. E2EE-capable models are not supported on /api/v1/responses; use /api/v1/chat/completions with the required E2EE headers instead.",
       "title": "Responses API Request"
+    },
+    "CreateTranscriptionRequestSchema": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "The audio file object (not a base64 string). Supported formats: WAV, WAVE, FLAC, M4A, AAC, MP4, MP3, OGG, OGA, WEBM.",
+          "format": "binary"
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "nvidia/parakeet-tdt-0.6b-v3",
+            "openai/whisper-large-v3",
+            "fal-ai/wizper",
+            "elevenlabs/scribe-v2",
+            "stt-xai-v1"
+          ],
+          "default": "nvidia/parakeet-tdt-0.6b-v3",
+          "description": "The model to use for transcription. See https://docs.venice.ai/models/overview for more information.",
+          "example": "openai/whisper-large-v3"
+        },
+        "response_format": {
+          "type": "string",
+          "enum": [
+            "json",
+            "text"
+          ],
+          "default": "json",
+          "description": "The format of the transcript output, in one of these options: json, text.",
+          "example": "json"
+        },
+        "timestamps": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether to include timestamps in the response.",
+          "example": false
+        },
+        "language": {
+          "type": "string",
+          "description": "ISO 639-1 language code (e.g., \"en\", \"es\", \"fr\"). Optional - if not provided, the model will auto-detect the language. Note: Only supported by certain models (e.g., Whisper). Ignored by models that do not support language hints.",
+          "example": "en"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Request to transcribe audio to text.",
+      "example": {
+        "file": "[audio file]",
+        "model": "openai/whisper-large-v3",
+        "response_format": "json",
+        "timestamps": false
+      }
     }
   },
   "resources": {
@@ -7002,6 +7054,129 @@
           "in": "query"
         }
       ]
+    },
+    "POST /audio/transcriptions": {
+      "requestBody": {
+        "content": {
+          "multipart/form-data": {
+            "schema": {
+              "$ref": "#/components/schemas/CreateTranscriptionRequestSchema"
+            }
+          }
+        }
+      },
+      "response": {
+        "description": "Transcription completed successfully",
+        "headers": {
+          "X-Balance-Remaining": {
+            "description": "Remaining x402 credit balance in USD after this request (only present for x402 auth).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "4.230000"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "description": "The transcribed text"
+                },
+                "duration": {
+                  "type": "number",
+                  "description": "Duration of the audio in seconds"
+                },
+                "timestamps": {
+                  "type": "object",
+                  "properties": {
+                    "word": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "word": {
+                            "type": "string"
+                          },
+                          "start": {
+                            "type": "number"
+                          },
+                          "end": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "word",
+                          "start",
+                          "end"
+                        ]
+                      }
+                    },
+                    "segment": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "text": {
+                            "type": "string"
+                          },
+                          "start": {
+                            "type": "number"
+                          },
+                          "end": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "text",
+                          "start",
+                          "end"
+                        ]
+                      }
+                    },
+                    "char": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "char": {
+                            "type": "string"
+                          },
+                          "start": {
+                            "type": "number"
+                          },
+                          "end": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "char",
+                          "start",
+                          "end"
+                        ]
+                      }
+                    }
+                  },
+                  "description": "Timestamps for the transcription (only if timestamps=true)"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "description": "Transcription response"
+            }
+          },
+          "text/plain": {
+            "schema": {
+              "type": "string",
+              "description": "The transcribed text in plain text format"
+            }
+          }
+        }
+      }
     }
   }
 }

@@ -9,6 +9,7 @@ import mimetypes
 import re
 from datetime import date, datetime, timezone
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Any, Literal, TypeVar, cast
 from urllib.parse import quote, unquote, urlsplit
 
@@ -50,6 +51,8 @@ from .types import (
     ImageOutputFormat,
     ImageQuality,
     ModelInfo,
+    TranscriptionFormat,
+    TranscriptionResponse,
 )
 
 
@@ -346,12 +349,9 @@ def document_part(filename: str, content: bytes) -> tuple[str, bytes, str]:
 def parse_text_parser(
     response: httpx2.Response, response_format: AugmentTextFormat
 ) -> AugmentTextParserResponse | str:
-    action = TEXT_PARSER_ACTION
-    if response_format == "text":
-        if _media_type(response.headers.get("content-type")) == "application/json":
-            raise VeniceResponseError(action, "expected plain text but received JSON")
-        return response.text
-    return resource(json_object(response, action), AugmentTextParserResponse, action)
+    return _parse_text_or_json(
+        response, response_format, AugmentTextParserResponse, TEXT_PARSER_ACTION
+    )
 
 
 class ModelTypeFilter(BaseModel):
@@ -629,6 +629,42 @@ _AUDIO_TYPES = {
 }
 
 
+def _parse_text_or_json(
+    response: httpx2.Response,
+    response_format: Literal["json", "text"],
+    kind: type[_T],
+    action: str,
+) -> _T | str:
+    if response_format == "text":
+        if _media_type(response.headers.get("content-type")) == "application/json":
+            raise VeniceResponseError(action, "expected plain text but received JSON")
+        return response.text
+    return resource(json_object(response, action), kind, action)
+
+
+def _sniff_audio_format(data: bytes) -> str | None:
+    """Return the recognized audio container/codec name for magic bytes, if any."""
+    if data.startswith(b"RIFF") and data[8:12] == b"WAVE":
+        return "wav"
+    if data.startswith(b"fLaC"):
+        return "flac"
+    if data.startswith(b"OggS"):
+        return "opus" if b"OpusHead" in data[:64] else "ogg"
+    if data.startswith(b"\x1a\x45\xdf\xa3"):
+        return "webm"
+    if len(data) >= 12 and data[4:8] == b"ftyp":
+        return "m4a"
+    # ADTS (AAC) and MPEG audio frames share the sync bits. ADTS always has
+    # layer 00, which MPEG audio reserves, so check it first.
+    if len(data) > 1 and data[0] == 0xFF and data[1] & 0xF6 == 0xF0:
+        return "aac"
+    if data.startswith(b"ID3") or (
+        len(data) > 1 and data[0] == 0xFF and data[1] & 0xE0 == 0xE0 and data[1] & 0x06
+    ):
+        return "mp3"
+    return None
+
+
 def _media_type(content_type: str | None) -> str:
     return (content_type or "").split(";", 1)[0].strip().lower()
 
@@ -652,20 +688,9 @@ def media_format(
         if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
             return "webp"
     else:
-        # ADTS (AAC) and MPEG audio frames share the sync bits. ADTS always has
-        # layer 00, which MPEG audio reserves, so check it first.
-        if len(data) > 1 and data[0] == 0xFF and data[1] & 0xF6 == 0xF0:
-            return "aac"
-        if data.startswith(b"ID3") or (
-            len(data) > 1 and data[0] == 0xFF and data[1] & 0xE0 == 0xE0 and data[1] & 0x06
-        ):
-            return "mp3"
-        if data.startswith(b"fLaC"):
-            return "flac"
-        if data.startswith(b"RIFF") and data[8:12] == b"WAVE":
-            return "wav"
-        if data.startswith(b"OggS") and b"OpusHead" in data[:64]:
-            return "opus"
+        detected = _sniff_audio_format(data)
+        if detected in _AUDIO_TYPES.values():
+            return cast(str, detected)
     if fallback in types.values():
         return cast(str, fallback)
     raise VeniceResponseError("Reading media", "unknown output format")
@@ -940,6 +965,71 @@ def parse_speech(response: httpx2.Response, model: str, requested: str | None) -
         response.content,
         content_type,
         media_format(content_type, response.content, requested, image=False),
+    )
+
+
+TRANSCRIPTION_ACTION = "Transcribing audio"
+# Venice documents this default on CreateTranscriptionRequestSchema and rejects
+# requests that omit `model`, so send it when the caller leaves model=None.
+DEFAULT_TRANSCRIPTION_MODEL = "nvidia/parakeet-tdt-0.6b-v3"
+
+_AUDIO_UPLOAD_EXTENSIONS = {
+    ".wav": "audio/wav",
+    ".wave": "audio/wav",
+    ".flac": "audio/flac",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".mp4": "audio/mp4",
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".webm": "audio/webm",
+}
+
+
+def audio_part(filename: str, content: bytes) -> tuple[str, bytes, str]:
+    """Label an audio upload for multipart audio endpoints."""
+    ext = Path(filename).suffix.lower()
+    content_type = _AUDIO_UPLOAD_EXTENSIONS.get(ext) or mimetypes.guess_type(filename)[0]
+    if content_type is None:
+        detected = _sniff_audio_format(content)
+        if detected is not None:
+            detected_ext = ".ogg" if detected == "opus" else f".{detected}"
+            content_type = _AUDIO_UPLOAD_EXTENSIONS[detected_ext]
+            if not ext:
+                filename = f"{filename}{detected_ext}"
+        else:
+            content_type = "application/octet-stream"
+    return filename, content, content_type
+
+
+class TranscriptionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Free-form string: ASR model IDs evolve over time.
+    model: str | None = Field(default=None, min_length=1, strict=True)
+    filename: str | None = Field(default=None, min_length=1, strict=True)
+    response_format: TranscriptionFormat = "json"
+    timestamps: bool | None = Field(default=None, strict=True)
+    language: str | None = Field(default=None, min_length=1, strict=True)
+
+    def form_data(self) -> dict[str, str]:
+        """Multipart form fields; unset optional fields stay omitted for Venice defaults."""
+        return form_fields(
+            {
+                "model": self.model or DEFAULT_TRANSCRIPTION_MODEL,
+                "response_format": self.response_format,
+                "timestamps": self.timestamps,
+                "language": self.language,
+            }
+        )
+
+
+def parse_transcription(
+    response: httpx2.Response, response_format: TranscriptionFormat
+) -> TranscriptionResponse | str:
+    return _parse_text_or_json(
+        response, response_format, TranscriptionResponse, TRANSCRIPTION_ACTION
     )
 
 
