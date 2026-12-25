@@ -263,7 +263,7 @@ Clone a voice from an audio sample through Venice's `/audio/voices` endpoint and
 
 ```bash
 VOICE=$(llm venice voice-clone sample.wav -m tts-chatterbox-hd)
-llm venice tts "Hello in my cloned voice." -m tts-chatterbox-hd --voice "$VOICE" -o out.mp3
+llm venice tts "Hello in my cloned voice." -m tts-chatterbox-hd --voice "$VOICE" -o out.wav
 llm -m venice/tts-chatterbox-hd -o voice "$VOICE" "Hello in my cloned voice."
 ```
 

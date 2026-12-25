@@ -100,7 +100,7 @@ def create_voice_clone_command():
         \b
         Example:
           VOICE=$(llm venice voice-clone sample.wav -m tts-chatterbox-hd)
-          llm venice tts "Hello in my voice" -m tts-chatterbox-hd --voice "$VOICE" -o out.mp3
+          llm venice tts "Hello in my voice" -m tts-chatterbox-hd --voice "$VOICE" -o out.wav
         """
         model_id = normalize_model_id(model)
         notices = _check_voice_clone_catalog(model_id, audio_file)
