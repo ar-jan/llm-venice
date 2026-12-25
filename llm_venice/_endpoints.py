@@ -643,6 +643,9 @@ def _parse_text_or_json(
     return resource(json_object(response, action), kind, action)
 
 
+AUDIO_SNIFF_BYTES = 64
+
+
 def _sniff_audio_format(data: bytes) -> str | None:
     """Return the recognized audio container/codec name for magic bytes, if any."""
     if data.startswith(b"RIFF") and data[8:12] == b"WAVE":
@@ -650,7 +653,7 @@ def _sniff_audio_format(data: bytes) -> str | None:
     if data.startswith(b"fLaC"):
         return "flac"
     if data.startswith(b"OggS"):
-        return "opus" if b"OpusHead" in data[:64] else "ogg"
+        return "opus" if b"OpusHead" in data[:AUDIO_SNIFF_BYTES] else "ogg"
     if data.startswith(b"\x1a\x45\xdf\xa3"):
         return "webm"
     if len(data) >= 12 and data[4:8] == b"ftyp":
@@ -974,19 +977,29 @@ TRANSCRIPTION_ACTION = "Transcribing audio"
 # requests that omit `model`, so send it when the caller leaves model=None.
 DEFAULT_TRANSCRIPTION_MODEL = "nvidia/parakeet-tdt-0.6b-v3"
 
-# Map audio file extension -> (catalog container name, MIME type).
-_AUDIO_UPLOAD_FORMATS = {
-    ".wav": ("wav", "audio/wav"),
-    ".wave": ("wav", "audio/wav"),
-    ".flac": ("flac", "audio/flac"),
-    ".m4a": ("mp4", "audio/mp4"),
-    ".aac": ("aac", "audio/aac"),
-    ".mp4": ("mp4", "audio/mp4"),
-    ".mp3": ("mp3", "audio/mpeg"),
-    ".ogg": ("ogg", "audio/ogg"),
-    ".oga": ("ogg", "audio/ogg"),
-    ".opus": ("ogg", "audio/ogg"),
-    ".webm": ("webm", "audio/webm"),
+# Map audio file extension -> catalog container name.
+_AUDIO_CONTAINERS = {
+    ".wav": "wav",
+    ".wave": "wav",
+    ".flac": "flac",
+    ".m4a": "mp4",
+    ".aac": "aac",
+    ".mp4": "mp4",
+    ".mp3": "mp3",
+    ".ogg": "ogg",
+    ".oga": "ogg",
+    ".opus": "ogg",
+    ".webm": "webm",
+}
+
+_AUDIO_CONTAINER_MIMES = {
+    "wav": "audio/wav",
+    "flac": "audio/flac",
+    "mp4": "audio/mp4",
+    "aac": "audio/aac",
+    "mp3": "audio/mpeg",
+    "ogg": "audio/ogg",
+    "webm": "audio/webm",
 }
 
 
@@ -997,28 +1010,27 @@ def _sniff_audio_extension(content: bytes) -> str | None:
     return ".ogg" if detected == "opus" else f".{detected}"
 
 
+def _audio_mime(ext: str) -> str | None:
+    container = _AUDIO_CONTAINERS.get(ext)
+    return _AUDIO_CONTAINER_MIMES[container] if container is not None else None
+
+
 def detect_audio_container(filename: str, prefix: bytes = b"") -> str | None:
     """Return the audio container name (e.g. 'wav', 'mp4', 'ogg') from extension or magic bytes."""
-    ext = Path(filename).suffix.lower()
-    if ext in _AUDIO_UPLOAD_FORMATS:
-        return _AUDIO_UPLOAD_FORMATS[ext][0]
-    if ext:
-        return ext.lstrip(".")
-    detected_ext = _sniff_audio_extension(prefix)
-    if detected_ext is not None:
-        return _AUDIO_UPLOAD_FORMATS[detected_ext][0]
-    return None
+    ext = Path(filename).suffix.lower() or _sniff_audio_extension(prefix)
+    if ext is None:
+        return None
+    return _AUDIO_CONTAINERS.get(ext, ext.lstrip("."))
 
 
 def audio_part(filename: str, content: bytes) -> tuple[str, bytes, str]:
     """Label an audio upload for multipart audio endpoints."""
     ext = Path(filename).suffix.lower()
-    known = _AUDIO_UPLOAD_FORMATS.get(ext)
-    content_type = known[1] if known is not None else mimetypes.guess_type(filename)[0]
+    content_type = _audio_mime(ext) or mimetypes.guess_type(filename)[0]
     if content_type is None:
         detected_ext = _sniff_audio_extension(content)
         if detected_ext is not None:
-            content_type = _AUDIO_UPLOAD_FORMATS[detected_ext][1]
+            content_type = _AUDIO_CONTAINER_MIMES[_AUDIO_CONTAINERS[detected_ext]]
             if not ext:
                 filename = f"{filename}{detected_ext}"
         else:

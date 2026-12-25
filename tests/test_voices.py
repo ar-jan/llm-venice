@@ -10,7 +10,8 @@ import pytest
 from llm.cli import cli
 from pydantic import ValidationError
 
-from llm_venice._endpoints import VoiceCloneInput, parse_cloned_voice
+from llm_venice._endpoints import VoiceCloneInput, detect_audio_container, parse_cloned_voice
+from llm_venice.cli.voices import _read_magic_prefix
 from llm_venice.client import AsyncVeniceClient, VeniceClient
 from llm_venice.errors import VeniceResponseError
 from llm_venice.types import ClonedVoice
@@ -33,6 +34,34 @@ def invoke(is_async, *args, **kwargs):
         return asyncio.run(run())
     with VeniceClient(key="test") as client:
         return client.create_voice(*args, **kwargs)
+
+
+@pytest.mark.parametrize(
+    "filename,prefix,expected",
+    [
+        ("sample.wav", b"", "wav"),
+        ("sample.wave", b"", "wav"),
+        ("sample.WAV", b"", "wav"),
+        ("sample.flac", b"", "flac"),
+        ("sample.m4a", b"", "mp4"),
+        ("sample.mp4", b"", "mp4"),
+        ("sample.aac", b"", "aac"),
+        ("sample.mp3", b"", "mp3"),
+        ("sample.ogg", b"", "ogg"),
+        ("sample.oga", b"", "ogg"),
+        ("sample.opus", b"", "ogg"),
+        ("sample.webm", b"", "webm"),
+        ("sample.aiff", b"", "aiff"),
+        ("sample", WAV, "wav"),
+        ("sample", M4A, "mp4"),
+        ("sample", OGG, "ogg"),
+        ("sample", b"OggS\x00\x02" + b"OpusHead" + b"\x00" * 12, "ogg"),
+        ("v1.0/sample", WAV, "wav"),
+        ("sample", b"\x01\x02\x03\x04", None),
+    ],
+)
+def test_detect_audio_container(filename, prefix, expected):
+    assert detect_audio_container(filename, prefix) == expected
 
 
 @pytest.mark.parametrize(
@@ -138,8 +167,14 @@ def test_cli_voice_clone_prints_handle_and_json(
     assert json.loads(as_json.stdout) == CLONED
 
 
-def test_cli_voice_clone_checks_catalog_metadata(
-    cli_runner, httpx2_mock, mock_venice_api_key, hermetic_venice_catalog, tmp_path
+def test_cli_voice_clone_validates_accepted_formats(
+    cli_runner,
+    httpx2_mock,
+    mock_venice_api_key,
+    multipart_parts,
+    hermetic_venice_catalog,
+    tmp_path,
+    monkeypatch,
 ):
     hermetic_venice_catalog(
         [
@@ -153,6 +188,74 @@ def test_cli_voice_clone_checks_catalog_metadata(
                     }
                 },
             },
+            {
+                "id": "tts-m4a-alias",
+                "type": "tts",
+                "model_spec": {
+                    "voice_cloning": {
+                        "mode": "zero_shot",
+                        "accepted_formats": ["mp3", "wav", "m4a"],
+                    }
+                },
+            },
+        ]
+    )
+    ogg = tmp_path / "sample.ogg"
+    ogg.write_bytes(OGG)
+    bad_fmt = cli_runner.invoke(cli, ["venice", "voice-clone", str(ogg), "-m", "tts-chatterbox-hd"])
+    assert bad_fmt.exit_code == 2
+    assert "does not accept '.ogg'" in bad_fmt.output
+    assert "mp3, wav, flac, mp4" in bad_fmt.output
+
+    extensionless_ogg = tmp_path / "sample_ogg"
+    extensionless_ogg.write_bytes(OGG)
+    bad_extless = cli_runner.invoke(
+        cli, ["venice", "voice-clone", str(extensionless_ogg), "-m", "tts-chatterbox-hd"]
+    )
+    assert bad_extless.exit_code == 2
+    assert "does not accept 'ogg'" in bad_extless.output
+    assert not httpx2_mock.get_requests()
+
+    extensionless_wav = tmp_path / "sample_wav"
+    extensionless_wav.write_bytes(WAV)
+    httpx2_mock.add_response(url=URL, json=CLONED)
+    ok_extless = cli_runner.invoke(
+        cli, ["venice", "voice-clone", str(extensionless_wav), "-m", "tts-chatterbox-hd"]
+    )
+    assert ok_extless.exit_code == 0, ok_extless.output
+    assert ok_extless.stdout == "vv_voice_abc123\n"
+    assert multipart_parts()["file"] == [("sample_wav.wav", "audio/wav", WAV)]
+
+    # Catalog entries listing "m4a" instead of "mp4" still accept named and extensionless M4A.
+    m4a_named = tmp_path / "sample.m4a"
+    m4a_named.write_bytes(M4A)
+    m4a_extless = tmp_path / "sample_m4a"
+    m4a_extless.write_bytes(M4A)
+    for sample in (m4a_named, m4a_extless):
+        httpx2_mock.add_response(url=URL, json={"id": "vv_m4a", "model": "tts-m4a-alias"})
+        res = cli_runner.invoke(cli, ["venice", "voice-clone", str(sample), "-m", "tts-m4a-alias"])
+        assert res.exit_code == 0, res.output
+        assert res.stdout == "vv_m4a\n"
+
+    # Non-regular files (such as FIFOs or process substitutions) are not pre-read when sniffing.
+    opened = False
+
+    def fail_open(self, *args, **kwargs):
+        nonlocal opened
+        opened = True
+        raise AssertionError("should not open non-regular files")
+
+    monkeypatch.setattr(Path, "is_file", lambda self: False)
+    monkeypatch.setattr(Path, "open", fail_open)
+    assert _read_magic_prefix(extensionless_wav) == b""
+    assert not opened
+
+
+def test_cli_voice_clone_catalog_warnings(
+    cli_runner, httpx2_mock, mock_venice_api_key, hermetic_venice_catalog, tmp_path
+):
+    hermetic_venice_catalog(
+        [
             {
                 "id": "tts-minimax-speech-02-hd",
                 "type": "tts",
@@ -169,35 +272,8 @@ def test_cli_voice_clone_checks_catalog_metadata(
             {"id": "qwen-chat", "type": "text", "model_spec": {}},
         ]
     )
-    ogg = tmp_path / "sample.ogg"
-    ogg.write_bytes(OGG)
     wav = tmp_path / "sample.wav"
     wav.write_bytes(WAV)
-
-    # Disallowed container format fails locally before upload (both named and extensionless).
-    bad_fmt = cli_runner.invoke(cli, ["venice", "voice-clone", str(ogg), "-m", "tts-chatterbox-hd"])
-    assert bad_fmt.exit_code == 2
-    assert "does not accept '.ogg'" in bad_fmt.output
-    assert "mp3, wav, flac, mp4" in bad_fmt.output
-
-    extensionless_ogg = tmp_path / "sample_ogg"
-    extensionless_ogg.write_bytes(OGG)
-    bad_extless = cli_runner.invoke(
-        cli, ["venice", "voice-clone", str(extensionless_ogg), "-m", "tts-chatterbox-hd"]
-    )
-    assert bad_extless.exit_code == 2
-    assert "does not accept 'ogg'" in bad_extless.output
-    assert not httpx2_mock.get_requests()
-
-    # Extensionless supported audio passes validation and uploads with sniffed format.
-    extensionless_wav = tmp_path / "sample_wav"
-    extensionless_wav.write_bytes(WAV)
-    httpx2_mock.add_response(url=URL, json=CLONED)
-    ok_extless = cli_runner.invoke(
-        cli, ["venice", "voice-clone", str(extensionless_wav), "-m", "tts-chatterbox-hd"]
-    )
-    assert ok_extless.exit_code == 0, ok_extless.output
-    assert ok_extless.stdout == "vv_voice_abc123\n"
 
     # Limited-access model with voice_cloning=None warns but still sends the request.
     httpx2_mock.add_response(
@@ -226,6 +302,11 @@ def test_cli_voice_clone_checks_catalog_metadata(
 def test_cli_voice_clone_errors(cli_runner, httpx2_mock, mock_venice_api_key, tmp_path):
     wav = tmp_path / "short.wav"
     wav.write_bytes(WAV)
+
+    empty_model = cli_runner.invoke(cli, ["venice", "voice-clone", str(wav), "-m", ""])
+    assert empty_model.exit_code == 2
+    assert "Invalid value for --model:" in empty_model.output
+
     httpx2_mock.add_response(
         url=URL, status_code=400, json={"error": "Audio sample is shorter than 5 seconds"}
     )

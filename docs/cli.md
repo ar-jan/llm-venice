@@ -273,7 +273,7 @@ llm venice voice-clone AUDIO_FILE -m MODEL [--json]
 
 - **Model pairing**: the returned `vv_<id>` handle is only valid with the same TTS `-m/--model` used to create it.
 - **Retention**: handles expire automatically after the model's retention window (currently 7 days; on `tts-chatterbox-hd` handles use a fixed 7-day TTL, while on `tts-minimax-speech-02-hd` each successful TTS call resets the 7-day window).
-- **Accepted formats**: when the model's cached catalog entry includes `voice_cloning.accepted_formats` (for example `tts-chatterbox-hd` accepts MP3, WAV, FLAC, and M4A/MP4), unsupported extensions are refused before upload; otherwise a warning is printed if the model does not advertise voice cloning support. A clean 5–10 second speech recording is recommended.
+- **Accepted formats**: when the model's cached catalog entry includes `voice_cloning.accepted_formats` (for example `tts-chatterbox-hd` accepts MP3, WAV, FLAC, and M4A/MP4), unsupported formats are refused before upload; otherwise a warning is printed if the model does not advertise voice cloning support. A clean 5–10 second speech recording is recommended.
 - Without `--json`, only the `vv_<id>` handle is printed to stdout so it can be captured directly in shell variables; `--json` outputs `{"id": "vv_...", "model": "..."}`.
 - Each request is billed.
 

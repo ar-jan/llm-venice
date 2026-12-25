@@ -8,13 +8,13 @@ import click
 from pydantic import ValidationError
 
 from llm_venice._endpoints import DEFAULT_TRANSCRIPTION_MODEL
-from llm_venice._notices import VeniceNotice, catalog_deprecation_message
+from llm_venice._notices import VeniceNotice
 from llm_venice.catalog import load_catalog
 from llm_venice.client import VeniceClient
 from llm_venice.errors import VeniceError
 from llm_venice.models._common import normalize_model_id
 from llm_venice.cli.errors import handle_cli_error, usage_error
-from llm_venice.cli.notices import emit_cli_notices
+from llm_venice.cli.notices import catalog_model_notices, emit_cli_notices
 from llm_venice.cli.output import clean_text
 from llm_venice.types import TranscriptionFormat
 
@@ -38,21 +38,7 @@ def _resolve_asr_model(requested: str | None) -> tuple[str, list[VeniceNotice]]:
 
     if entry is None:
         return model_id, []
-
-    notices: list[VeniceNotice] = []
-    display_id = clean_text(model_id, single_line=True)
-    if entry["type"] != "asr":
-        notices.append(
-            VeniceNotice(
-                "warning",
-                f"{display_id} is listed as type "
-                f"{clean_text(entry['type'], single_line=True)!r} in the catalog, not 'asr'",
-            )
-        )
-    deprecation = catalog_deprecation_message(display_id, entry.get("model_spec"))
-    if deprecation is not None:
-        notices.append(VeniceNotice("warning", clean_text(deprecation, single_line=True)))
-    return model_id, notices
+    return model_id, catalog_model_notices(entry, "asr")
 
 
 def create_transcribe_command():
