@@ -257,6 +257,26 @@ Both `llm venice tts` and `llm -m venice/<tts-model>` publish audio safely:
 - Failed downloads keep any partial audio and emit a warning with its path without affecting completed files from other writers. API rejections (such as an invalid model or voice) fail before any audio arrives and write nothing, not even an empty `.part` file.
 - With `--overwrite`, an existing file is replaced only after a complete download, preserving existing regular-file Unix permissions where supported. New and staging files request `0600` permissions (subject to umask); on FAT32/exFAT, access protection depends on mount settings.
 
+### Voice cloning (`llm venice voice-clone`)
+
+Clone a voice from an audio sample through Venice's `/audio/voices` endpoint and get a `vv_<id>` handle for text-to-speech:
+
+```bash
+VOICE=$(llm venice voice-clone sample.wav -m tts-chatterbox-hd)
+llm venice tts "Hello in my cloned voice." -m tts-chatterbox-hd --voice "$VOICE" -o out.wav
+llm -m venice/tts-chatterbox-hd -o voice "$VOICE" "Hello in my cloned voice."
+```
+
+```text
+llm venice voice-clone AUDIO_FILE -m MODEL [--json]
+```
+
+- **Model pairing**: the returned `vv_<id>` handle is only valid with the same TTS `-m/--model` used to create it.
+- **Retention**: handles expire automatically after the model's retention window (currently 7 days; on `tts-chatterbox-hd` handles use a fixed 7-day TTL, while on `tts-minimax-speech-02-hd` each successful TTS call resets the 7-day window).
+- **Accepted formats**: when the model's cached catalog entry includes `voice_cloning.accepted_formats` (for example `tts-chatterbox-hd` accepts MP3, WAV, FLAC, and M4A/MP4), unsupported formats are refused before upload; otherwise a warning is printed if the model does not advertise voice cloning support. A clean 5–10 second speech recording is recommended.
+- Without `--json`, only the `vv_<id>` handle is printed to stdout so it can be captured directly in shell variables; `--json` outputs `{"id": "vv_...", "model": "..."}`.
+- Each request is billed.
+
 ### Migration from `-o stdout true`
 
 The `-o stdout true` option on `llm -m venice/tts-...` was removed in 0.10:

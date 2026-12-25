@@ -135,6 +135,15 @@ class Deprecation(TypedDict, total=False):
     replacementModelId: str
 
 
+class VoiceCloningSpec(TypedDict, total=False):
+    """Voice cloning metadata published on supporting TTS models."""
+
+    mode: str
+    accepted_formats: list[str]
+    min_sample_seconds: int
+    retention_days: int
+
+
 class ModelSpec(TypedDict, total=False):
     """Optional catalog metadata; unfamiliar JSON fields remain in responses."""
 
@@ -153,6 +162,7 @@ class ModelSpec(TypedDict, total=False):
     default_voice: str
     supported_formats: list[str]
     default_format: str
+    voice_cloning: VoiceCloningSpec | None
     supportsWebSearch: bool
     embeddingDimensions: int
     maxInputTokens: int
@@ -533,3 +543,10 @@ class TranscriptionResponse(TypedDict, total=False):
     text: Required[str]
     duration: float
     timestamps: TranscriptionTimestamps
+
+
+class ClonedVoice(TypedDict, total=False):
+    """Cloned voice handle returned by ``POST /audio/voices``."""
+
+    id: Required[str]
+    model: Required[str]

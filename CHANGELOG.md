@@ -4,6 +4,13 @@
 
 ### New features
 
+- `create_voice()` client methods (sync and async) and the
+  `llm venice voice-clone AUDIO_FILE -m MODEL` command for `POST /audio/voices`,
+  returning a `ClonedVoice` (`{"id": "vv_...", "model": "..."}`) handle for use
+  with `SpeechParams(voice=...)` / `--voice` on the same TTS model. The CLI
+  validates sample container formats against the model's catalog
+  `voice_cloning.accepted_formats` when present and prints the bare handle by
+  default (`--json` for the raw response).
 - `transcribe_audio()` client methods (sync and async) and the
   `llm venice transcribe AUDIO_FILE` command for `POST /audio/transcriptions`
   (STT/ASR). Accepts a path, bytes, or binary file (WAV, FLAC, M4A, AAC, MP4,
